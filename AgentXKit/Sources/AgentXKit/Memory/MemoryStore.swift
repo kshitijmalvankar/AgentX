@@ -110,6 +110,25 @@ public final class MemoryStore {
         }
     }
 
+    /// Memories about something, best first (for Claude's memory_search): those with
+    /// every word of the query, then those sharing some of its words or `related`
+    /// words (synonyms worked out on this Mac), so "how I like answers" finds
+    /// "Prefers short replies".
+    public func find(_ query: String, related: [String] = []) -> [MemoryItem] {
+        let exact = search(query)
+        guard !LibraryText.contentWords(query).isEmpty else { return exact }
+        let exactIDs = Set(exact.map(\.id)), relatedText = related.joined(separator: " ")
+        let ranked = items.filter { !exactIDs.contains($0.id) }.compactMap { item -> (item: MemoryItem, own: Int, related: Int)? in
+            let hay = item.title + " " + item.body
+            let own = LibraryText.keywordHits(query, in: hay)
+            let alsoRelated = relatedText.isEmpty ? 0 : LibraryText.keywordHits(relatedText, in: hay)
+            guard own >= 1 || alsoRelated >= 2 else { return nil }
+            return (item, own, alsoRelated)
+        }
+        // More of the query's own words first; related words break ties.
+        return exact + ranked.sorted { ($0.own, $0.related) > ($1.own, $1.related) }.map(\.item)
+    }
+
     // MARK: Writing
 
     public enum SaveError: LocalizedError, Equatable {

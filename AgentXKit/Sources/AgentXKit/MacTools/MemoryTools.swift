@@ -23,11 +23,12 @@ enum MemoryTools {
             return isNew ? "Saved “\(title)”." : "Updated “\(title)”."
         },
         MacTool("memory_search", area: "Memory", summary: "Search memory", risk: .read,
-                description: "Find memories whose title or text contains these words (all of them). Empty query lists everything.",
-                parameters: [.init("query", .string, "Words to look for.", required: false)]) { args in
+                description: "Find memories about something, best first: those with all the words, then those sharing some of them or related words (\"how I like answers\" finds \"Prefers short replies\"). Empty query lists everything.",
+                parameters: [.init("query", .string, "What to look for.", required: false)]) { args in
             let query = args.optionalString("query") ?? ""
+            let related = query.isEmpty ? [] : await LibraryQuestion.relatedWords(for: query)
             let found = await MainActor.run { () -> [MemoryItem]? in
-                MemoryStore.shared.isPaused ? nil : MemoryStore.shared.search(query)
+                MemoryStore.shared.isPaused ? nil : MemoryStore.shared.find(query, related: related)
             }
             guard let found else { return "Memory is paused (Settings → Memory)." }
             guard !found.isEmpty else { return "No memories match." }

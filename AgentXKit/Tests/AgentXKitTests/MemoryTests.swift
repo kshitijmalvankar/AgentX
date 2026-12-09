@@ -64,6 +64,21 @@ struct MemoryTests {
         #expect(m.search("supervisor tus").map(\.title) == ["Enda Fallon"])
     }
 
+    @Test func claudeFindsMemoriesByRelatedWords() throws {
+        defer { cleanUp() }
+        let m = store()
+        try m.save(title: "Prefers short replies", body: "Two or three lines, no preamble.", kind: .preference, source: nil, reviewed: true)
+        try m.save(title: "Answers in Hindi for family", body: "When writing to family, answer in Hindi.", kind: .preference, source: nil, reviewed: true)
+        try m.save(title: "Enda Fallon", body: "PhD supervisor at TUS.", kind: .person, source: nil, reviewed: true)
+        // Every word first, then some of the words, then only related ones; never the unrelated.
+        let found = m.find("how I like answers", related: ["replies", "short", "style", "length"])
+        #expect(found.map(\.title) == ["Answers in Hindi for family", "Prefers short replies"])
+        #expect(m.find("how I like answers").map(\.title) == ["Answers in Hindi for family"], "no related words, no meaning match")
+        #expect(m.find("supervisor tus").map(\.title) == ["Enda Fallon"])
+        #expect(m.find("").count == 3)
+        #expect(m.search("how I like answers").isEmpty, "Settings' filter stays exact")
+    }
+
     @Test func claudeGetsACappedIndex() throws {
         defer { cleanUp() }
         let m = store()
