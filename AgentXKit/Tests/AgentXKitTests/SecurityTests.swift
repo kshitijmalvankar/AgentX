@@ -183,7 +183,8 @@ struct SecuritySettingsTests {
     @Test func untrustedToolsAreMarked() throws {
         let defs = try #require(MacToolbox.definitions.array)
         let untrusted = Set(defs.filter { $0["untrusted"]?.string != nil }.compactMap { $0["name"]?.string })
-        #expect(untrusted == ["mail_recent", "notes_search", "calendar_events", "clipboard_read", "context_now", "screen_look", "screen_point"])
+        #expect(untrusted == ["mail_recent", "notes_search", "calendar_events", "clipboard_read", "context_now", "screen_look", "screen_point",
+                              "library_search"])
         let attendedOnly = Set(defs.filter { $0["attendedOnly"]?.bool == true }.compactMap { $0["name"]?.string })
         #expect(attendedOnly == ["context_now", "screen_look", "screen_point"], "screen tools never reach scheduled or triggered runs")
     }
