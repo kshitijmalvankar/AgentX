@@ -214,6 +214,22 @@ private struct WrittenCard: View {
                 }
                 .frame(maxHeight: 300)
                 .fixedSize(horizontal: false, vertical: true)
+                if !written.sources.isEmpty {
+                    // Where the answer came from: click to open the file, note or conversation.
+                    HStack(spacing: 6) {
+                        ForEach(written.sources) { source in
+                            Button {
+                                LibraryOpener.open(source.ref)
+                                launcher.hide()
+                            } label: {
+                                Label([source.title, source.locator].compactMap { $0 }.joined(separator: " · "), systemImage: source.kind.symbol)
+                                    .lineLimit(1)
+                            }
+                            .secondaryButton()
+                            .help(source.kind == .file ? PathGuard.display(source.ref) : "Open this \(source.kind.rawValue)")
+                        }
+                    }
+                }
                 HStack(spacing: 8) {
                     if canReplace {
                         Button("Replace Selection ↩") { launcher.replaceSelection(with: written.text) }.primaryButton()

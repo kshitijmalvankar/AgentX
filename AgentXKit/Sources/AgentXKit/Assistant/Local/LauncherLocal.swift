@@ -34,6 +34,8 @@ struct LocalText: Equatable {
     var replaces: Bool
     /// What goes to Claude if you want more ("Ask Claude").
     var claudePrompt: String
+    /// Where an answer from the Library came from (shown as buttons that open them).
+    var sources: [LibraryHit] = []
 }
 
 /// The launcher's Spotlight side: apps, files, System Settings, calculations,
@@ -55,6 +57,7 @@ extension LauncherController {
         }
         results = buildResults(text, files: fileQuery == text ? fileURLs : [])
         selectedResult = 0
+        lookUpInLibrary(text)
         // "latest PDF in downloads": Spotlight answers, newest first, no model.
         if let find = fileSearch(for: text) {
             guard fileQuery != text else { return }
@@ -185,7 +188,9 @@ extension LauncherController {
             : aboutScreen && localReady && contextApp != nil ? .aboutScreen(text)
             : .askClaude(text)
         let doIt = if case .doOnMac = action { true } else { false }
-        let answer = LauncherResult(id: "answer", kind: doIt ? .doOnMac : .askClaude, title: text, subtitle: nil,
+        // The Library has something on it: name the source (Return answers from it on this Mac).
+        let source = !doIt && libraryPreview?.query == text ? libraryPreview?.source : nil
+        let answer = LauncherResult(id: "answer", kind: doIt ? .doOnMac : .askClaude, title: text, subtitle: source,
                                     icon: .symbol(doIt ? "wand.and.stars" : "sparkles"), verb: doIt ? "Do" : "Ask",
                                     action: action, score: 0)
         // A command, a question or a selection: that's what you mean. A search: what matched.
@@ -265,7 +270,8 @@ extension LauncherController {
         } else if let find = fileSearch(for: query) {
             openNewestFile(find)
         } else {
-            submit(query)
+            let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            canAskLibrary(text) ? answerFromLibrary(text) : submit(text)
         }
     }
 
@@ -321,13 +327,67 @@ extension LauncherController {
             }
         case .doOnMac(let text):
             doOnMac(text)
-        case .askClaude(let text), .code(let text):
+        case .askClaude(let text):
+            canAskLibrary(text) ? answerFromLibrary(text) : submit(text)
+        case .code(let text):
             submit(text)
         case .aboutSelection(let question):
             guard let selection = context?.selectedText else { submit(question); return }
             write(.ask, text: selection, question: question, claudePrompt: question)
         case .aboutScreen(let question):
             answerAboutScreen(question)
+        }
+    }
+
+    // MARK: The Library
+
+    /// Whether a question might be answered from your Library on this Mac: it's on, the
+    /// on-device model is ready, and it's a new question about your things (not about a
+    /// selection, and not a follow-up in a conversation with Claude).
+    func canAskLibrary(_ text: String) -> Bool {
+        guard conversation == nil, LibraryStore.shared.isEnabled, LocalCommands.shared.isAvailable else { return false }
+        if includeContext, !dropped.contains(.selection), context?.selectedText != nil { return false }
+        return LibraryGate.worthAsking(text)
+    }
+
+    /// While you type a question: look it up, so the answer row can name the source
+    /// and Return has the passages ready.
+    func lookUpInLibrary(_ text: String) {
+        libraryTask?.cancel()
+        guard canAskLibrary(text), libraryPreview?.query != text else { return }
+        libraryTask = Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            let hits = await LibraryStore.shared.search(text, limit: LibraryAnswer.passages, related: true)
+            let related = await LibraryQuestion.relatedWords(for: text)
+            guard !Task.isCancelled, query.trimmingCharacters(in: .whitespacesAndNewlines) == text,
+                  LibraryGate.isStrong(hits, question: text, related: related), let top = hits.first else { return }
+            libraryPreview = (text, [top.title, top.locator].compactMap { $0 }.joined(separator: " · "))
+            let selectedID = results.indices.contains(selectedResult) ? results[selectedResult].id : nil
+            results = buildResults(text, files: fileQuery == text ? fileURLs : [])
+            selectedResult = results.firstIndex { $0.id == selectedID } ?? 0
+        }
+    }
+
+    /// Answer from your Library on this Mac, with its sources; when it has no clear
+    /// answer, the question goes to Claude as usual.
+    func answerFromLibrary(_ question: String) {
+        local = .thinking(question)
+        Task {
+            let hits = await LibraryStore.shared.search(question, limit: LibraryAnswer.passages, related: true)
+            let related = await LibraryQuestion.relatedWords(for: question)
+            var result: LibraryAnswer.Result?
+            if LibraryGate.isStrong(hits, question: question, related: related) {
+                result = await LibraryAnswer.answer(question, hits: hits)
+            }
+            guard local == .thinking(question) else { return }   // you typed something else meanwhile
+            guard let result else {
+                local = nil
+                submit(question)
+                return
+            }
+            local = .text(LocalText(title: "From your Library", text: result.text, source: "", replaces: false,
+                                    claudePrompt: question, sources: result.sources))
         }
     }
 

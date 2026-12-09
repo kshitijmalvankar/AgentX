@@ -38,6 +38,9 @@ final class LauncherController {
     @ObservationIgnored var fileURLs: [URL] = []
     @ObservationIgnored var fileQuery = ""
     @ObservationIgnored var fileTask: Task<Void, Never>?
+    /// The Library's best source for what's typed, once it's been looked up (shown under the answer row).
+    var libraryPreview: (query: String, source: String)?
+    @ObservationIgnored var libraryTask: Task<Void, Never>?
 
     // MARK: Screen context
 
