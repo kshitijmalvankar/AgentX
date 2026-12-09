@@ -415,3 +415,23 @@ struct LibraryToolTests {
         #expect(line.contains("library_search"))
     }
 }
+
+@Suite("Library: finding passages")
+struct LibraryFindingTests {
+    @Test func markdownPassagesCarryTheirHeadings() {
+        let text = "# Lisbon trip\n\n## Flights\nOutbound flight leaves Dublin at 07:40 on Friday.\n\n## Hotel\nCasa do Rio, Rua das Flores 12."
+        let pieces = Chunker.pieces([.init(text: text, locator: nil)], markdown: true)
+        #expect(pieces.map(\.locator) == ["Flights", "Hotel"], "a heading with nothing under it isn't a passage")
+        #expect(pieces[1].text == "Lisbon trip › Hotel\nCasa do Rio, Rua das Flores 12.")
+    }
+
+    @Test func theSamePassageIsntShownTwice() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LibraryIndex-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let index = try LibraryIndex(url: dir.appendingPathComponent("index.sqlite"))
+        try await index.replace(LibraryDocument(kind: .conversation, ref: "conversation:/c/1.jsonl", title: "Chat", detail: nil, modified: Date(), size: 1,
+                                                pieces: [.init(text: "You: the parking permit expires in May", locator: "1 May"),
+                                                         .init(text: "You: the parking permit expires in May", locator: "2 May")]))
+        #expect(try await index.search("parking permit").count == 1)
+    }
+}

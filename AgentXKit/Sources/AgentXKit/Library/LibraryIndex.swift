@@ -158,7 +158,7 @@ actor LibraryIndex {
     /// The best passages for `query`. `related` words (synonyms, words an answer
     /// would use) add a second, wider ranking. Each kind is ranked on its own and
     /// the rankings are merged, so every kind's best passages compete. At most
-    /// three passages come from any one source.
+    /// three passages come from any one source, and none twice.
     func search(_ query: String, related: [String] = [], kinds: Set<LibraryKind> = Set(LibraryKind.allCases), limit: Int = 8) throws -> [LibraryHit] {
         var matches: [String] = []
         if let match = LibraryText.ftsQuery(query) { matches.append(match) }
@@ -195,10 +195,12 @@ actor LibraryIndex {
             let boost = kind == .conversation && modified > recent ? 0.0002 : 0
             hits.append(LibraryHit(id: id, kind: kind, ref: details.text(3) ?? "", title: title, detail: details.text(5),
                                    modified: modified, text: text, locator: details.text(0), score: score + boost,
-                                   keywordHits: LibraryText.keywordHits(query, in: title + " " + text)))
+                                   keywordHits: LibraryText.keywordHits(query, in: [title, details.text(0) ?? "", text].joined(separator: " "))))
         }
-        var perSource: [String: Int] = [:]
+        var perSource: [String: Int] = [:], texts = Set<String>()
         return hits.sorted { $0.score > $1.score }.filter { hit in
+            // The same words twice (a message repeated in a transcript) say nothing new.
+            guard texts.insert(hit.text).inserted else { return false }
             perSource[hit.ref, default: 0] += 1
             return perSource[hit.ref]! <= 3
         }.prefix(limit).map { $0 }

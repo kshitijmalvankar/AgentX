@@ -28,23 +28,32 @@ enum Chunker {
     static func pieces(_ sections: [Section], markdown: Bool = false, limit: Int = limit) -> [Piece] {
         var out: [Piece] = []
         for section in sections {
-            var heading: String?
-            var current = "", currentLocator: String?
+            // Markdown headings above this point, outermost first ("Lisbon trip", "Hotel").
+            var headings: [(level: Int, text: String)] = []
+            var current = "", currentLocator: String?, hasBody = false
 
             func flush() {
                 let text = current.trimmingCharacters(in: .whitespacesAndNewlines)
-                if text.count >= minimum { out.append(Piece(text: text, locator: currentLocator)) }
+                // A heading with nothing under it isn't a passage (it's carried into the next one).
+                if text.count >= minimum, hasBody { out.append(Piece(text: text, locator: currentLocator)) }
                 current = ""
+                hasBody = false
             }
 
             for paragraph in paragraphs(section.text, markdown: markdown) {
+                var unitText = paragraph, isHeading = false
                 if markdown, let h = headingText(paragraph) {
-                    // A heading starts a new passage and names the ones under it.
+                    // A heading starts a new passage, which begins with the headings it sits under
+                    // ("Lisbon trip › Hotel"), so it's found by them; the nearest one names it.
                     flush()
-                    heading = h
+                    let level = paragraph.prefix { $0 == "#" }.count
+                    headings.removeAll { $0.level >= level }
+                    headings.append((level, h))
+                    unitText = headings.map(\.text).joined(separator: " › ")
+                    isHeading = true
                 }
-                let locator = [section.locator, markdown ? heading : nil].compactMap { $0 }.joined(separator: " · ")
-                let units = paragraph.count <= limit ? [paragraph] : sentences(paragraph, limit: limit - carryLimit)
+                let locator = [section.locator, markdown ? headings.last?.text : nil].compactMap { $0 }.joined(separator: " · ")
+                let units = unitText.count <= limit ? [unitText] : sentences(unitText, limit: limit - carryLimit)
                 for (i, unit) in units.enumerated() {
                     if current.isEmpty { currentLocator = locator.isEmpty ? nil : locator }
                     if !current.isEmpty, current.count + unit.count + 1 > limit {
@@ -55,6 +64,7 @@ enum Chunker {
                     }
                     if !current.isEmpty { current += i == 0 ? "\n" : " " }
                     current += unit
+                    if !isHeading { hasBody = true }
                 }
             }
             flush()

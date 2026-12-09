@@ -104,9 +104,13 @@ enum LibraryText {
 
     /// How many of the question's content words appear in `text`.
     static func keywordHits(_ query: String, in text: String) -> Int {
-        let wanted = Set(contentWords(query).map(stem))
+        let wanted = Set(contentWords(query).map(root))
         guard !wanted.isEmpty else { return 0 }
-        let have = Set(words(text).map(stem))
+        let have = Set(words(text).map(root))
         return wanted.intersection(have).count
     }
+
+    /// A word's first five letters after stemming, so "insured" matches
+    /// "insurance" and "covers" matches "coverage" (close enough for counting).
+    static func root(_ word: String) -> String { String(stem(word).prefix(5)) }
 }
