@@ -373,3 +373,45 @@ struct LibrarySourceTests {
         for _ in 0..<600 where await indexer.isRunning { try await Task.sleep(for: .milliseconds(50)) }
     }
 }
+
+@Suite("Library: Claude's tool")
+struct LibraryToolTests {
+    private func hit(_ kind: LibraryKind, ref: String, title: String, detail: String? = nil, locator: String? = nil, text: String = "Some text.") -> LibraryHit {
+        LibraryHit(id: 1, kind: kind, ref: ref, title: title, detail: detail, modified: Date(timeIntervalSince1970: 1_780_000_000),
+                   text: text, locator: locator, score: 1, keywordHits: 1)
+    }
+
+    @Test func itsResultsCountAsUntrusted() throws {
+        let tool = try #require(MacToolbox.tool(named: "library_search"))
+        #expect(tool.risk == .read)
+        #expect(tool.untrustedSource != nil, "after a search, sending things out asks first")
+    }
+
+    @Test func passagesSayWhereTheyreFrom() {
+        let home = NSHomeDirectory()
+        let text = LibraryTools.describe([
+            hit(.file, ref: home + "/Documents/Lease.pdf", title: "Lease", locator: "page 2", text: "Tenants may keep one pet."),
+            hit(.note, ref: "note:x-coredata://1", title: "Groceries", detail: "Home"),
+            hit(.conversation, ref: "conversation:/p/abc-123.jsonl", title: "Dashboard grid", detail: "AgentX", locator: "24 Nov 2026"),
+        ], query: "pets")
+        #expect(text.hasPrefix("3 passages from the user's Library:"))
+        #expect(text.contains("[1] Lease (file ~/Documents/Lease.pdf) · page 2 · modified "))
+        #expect(text.contains("\nTenants may keep one pet."))
+        #expect(text.contains("[2] Groceries (Apple Note in Home) · modified "))
+        #expect(text.contains("[3] Dashboard grid (conversation in AgentX, session abc-123) · 24 Nov 2026"))
+        #expect(LibraryTools.describe([], query: "pets").contains("Try other words"))
+    }
+
+    @MainActor @Test func theAssistantIsToldOnlyWhileItsOn() {
+        let scratch = ScratchDefaults()
+        defer { scratch.remove() }
+        let store = LibraryStore(directory: scratch.folder.appendingPathComponent("Library"), defaults: scratch.defaults)
+        #expect(store.promptSection() == nil)
+        scratch.defaults.set(true, forKey: LibraryStore.Keys.enabled)
+        scratch.defaults.set(true, forKey: LibraryStore.Keys.notes)
+        let on = LibraryStore(directory: scratch.folder.appendingPathComponent("Library"), defaults: scratch.defaults)
+        let line = on.promptSection() ?? ""
+        #expect(line.contains("Apple Notes and past conversations with you"))
+        #expect(line.contains("library_search"))
+    }
+}

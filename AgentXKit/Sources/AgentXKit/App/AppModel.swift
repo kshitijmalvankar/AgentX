@@ -140,7 +140,10 @@ public final class AppModel {
             return try await self.sessions.handleRequest(method, params: params, id: id)
         }
         sessions.assistantInstructions = AssistantWorkspace.instructions(machine: system.machine)
-        sessions.memoryPrompt = { MemoryStore.shared.promptSection() }
+        sessions.memoryPrompt = {
+            let sections = [MemoryStore.shared.promptSection(), LibraryStore.shared.promptSection()].compactMap { $0 }
+            return sections.isEmpty ? nil : sections.joined(separator: "\n\n")
+        }
         github.context = { [weak self] in (self?.client.paths?.shellPath, self?.sessions.recentProjects ?? []) }
         automations.sessions = sessions
         triggers.center = automations

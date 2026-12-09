@@ -9,7 +9,7 @@ enum SystemTools {
 
     static var files: [MacTool] {[
         MacTool("files_search", area: "Files", summary: "Search with Spotlight", risk: .read,
-                description: "Find files with Spotlight by name or content. Returns paths, newest first. Use Claude's Read tool to open one.",
+                description: "Find files with Spotlight by name or content. Returns paths, newest first. Use Claude's Read tool to open one. To find what a document says, library_search (when the user has the Library on) returns the relevant passages instead.",
                 parameters: [
                     .init("query", .string, "What to search for: words in the name or contents."),
                     .init("folder", .string, "Only search inside this folder (e.g. ~/Downloads).", required: false),
