@@ -16,5 +16,6 @@ agent-core/dist/
 
 # Local
 Config/Local.xcconfig
+CLAUDE.md
 .env
 *.log
