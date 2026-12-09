@@ -36,10 +36,8 @@ public struct LibraryHit: Identifiable, Sendable, Equatable {
     public var text: String
     /// Where in the source ("page 3", a heading, a date).
     public var locator: String?
-    /// Higher is better (reciprocal-rank fusion of words and meaning).
+    /// Higher is better (reciprocal-rank fusion of the rankings).
     public var score: Double
-    /// How close in meaning (cosine, about 0.6–0.95), when the meaning search found it.
-    public var similarity: Float?
     /// How many of the question's words the passage contains.
     public var keywordHits: Int
 }
@@ -98,8 +96,8 @@ enum LibraryText {
 
     /// The full-text query for what you typed: each content word quoted (so
     /// nothing you type is read as query syntax), any of them may match.
-    static func ftsQuery(_ text: String) -> String? {
-        let words = contentWords(text).prefix(12)
+    static func ftsQuery(_ text: String, limit: Int = 12) -> String? {
+        let words = contentWords(text).prefix(limit)
         guard !words.isEmpty else { return nil }
         return words.map { "\"\($0)\"" }.joined(separator: " OR ")
     }
