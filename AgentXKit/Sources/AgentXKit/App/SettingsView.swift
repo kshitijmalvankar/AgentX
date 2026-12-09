@@ -8,6 +8,7 @@ struct SettingsView: View {
             Tab("Account", systemImage: "person.crop.circle") { AccountSettings() }
             Tab("Assistant", systemImage: "sparkles") { AssistantSettings() }
             Tab("Memory", systemImage: "brain") { MemorySettingsView() }
+            Tab("Library", systemImage: "books.vertical") { LibrarySettingsView() }
             Tab("iPhone", systemImage: "iphone") { PhoneSettingsView() }
             Tab("Security", systemImage: "lock.shield") { SecuritySettingsView() }
             Tab("Activity", systemImage: "list.bullet.rectangle") { ActivitySettingsView() }

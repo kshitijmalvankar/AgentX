@@ -200,6 +200,7 @@ public final class AppModel {
         ShortcutConflicts.warnOnce()
         AssistantWorkspace.prepare()
         memory.startWatching()
+        LibraryStore.shared.start()
         FrontmostTracker.shared.start()
         SelectionBubble.shared.start()
         AppIndex.shared.refreshIfNeeded()
