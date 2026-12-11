@@ -31,9 +31,9 @@ enum ContextTools {
                               image: ToolImage(data: picture.jpeg, mediaType: "image/jpeg"))
         },
         MacTool("screen_point", area: "Screen", summary: "Point at something on screen", risk: .read,
-                description: "Show the user where something is: AgentX moves a pointer onto it and rings it for a few seconds. It never clicks. Pass `target`, the visible label of a button, menu, tab or field in the app they were last using. For something inside a web page or a picture, look first (screen_look, or a picture they attached) and pass `x` and `y` in that picture's pixels instead.",
+                description: "Show the user where something is: AgentX moves a pointer onto it and rings it for a few seconds. It never clicks. Pass `target`, the words shown on the button, link, menu, tab or field in the app they were last using; this works in web pages too (AgentX reads the words on screen). Only for an icon with no words, look first (screen_look, or a picture they attached) and pass `x` and `y` in that picture's pixels instead.",
                 parameters: [
-                    .init("target", .string, "The visible label to point at, e.g. \"Export…\" or \"Share\".", required: false),
+                    .init("target", .string, "The words shown on it, e.g. \"Export…\", \"Share\" or \"Home\".", required: false),
                     .init("x", .number, "Pixels from the left of the last picture of their screen.", required: false),
                     .init("y", .number, "Pixels from the top of that picture.", required: false),
                     .init("note", .string, "A few words to show by the pointer, e.g. \"Click here to export\".", required: false),
@@ -62,7 +62,9 @@ enum ContextTools {
             }
             guard let match = found.best else {
                 let seen = found.seen.isEmpty ? "" : " Labels there include: " + found.seen.prefix(30).map { "“\($0)”" }.joined(separator: ", ") + "."
-                throw ToolError("Couldn't find “\(target)” in \(app.localizedName ?? "that app").\(seen) For web pages and pictures, use screen_look and pass x and y.")
+                let reading = ScreenGrabber.hasPermission ? ""
+                    : " AgentX can't read words in web pages until the user allows Screen Recording in Settings → Assistant → What's on your screen."
+                throw ToolError("Couldn't find “\(target)” on screen in \(app.localizedName ?? "that app").\(seen)\(reading) If it's an icon with no words, use screen_look and pass x and y. If it only appears on hover or inside a menu, tell the user how to show it first.")
             }
             await MainActor.run { PointerOverlay.shared.point(at: match.frame, label: note ?? match.label) }
             return "Pointed at “\(match.label)” (\(match.role.replacingOccurrences(of: "AX", with: "").lowercased())) in \(app.localizedName ?? "the app")."
