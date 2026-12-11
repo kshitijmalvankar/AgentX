@@ -57,6 +57,7 @@ extension LauncherController {
         }
         results = buildResults(text, files: fileQuery == text ? fileURLs : [])
         selectedResult = 0
+        lookUpOnScreen(text)
         lookUpInLibrary(text)
         // "latest PDF in downloads": Spotlight answers, newest first, no model.
         if let find = fileSearch(for: text) {
@@ -182,16 +183,20 @@ extension LauncherController {
         // window (answered on this Mac), or a question for Claude.
         let localReady = LocalCommands.shared.isAvailable
         let aboutScreen = !hasSelection && wantsScreen(for: text) && (picture != nil || ScreenGrabber.hasPermission)
+        let howTo = canShowHow(text)
         let action: LauncherResult.Action =
-            isCommand && localReady ? .doOnMac(text)
+            isCommand && localReady && !howTo ? .doOnMac(text)
             : hasSelection && localReady ? .aboutSelection(text)
             : aboutScreen && localReady && contextApp != nil ? .aboutScreen(text)
             : .askClaude(text)
         let doIt = if case .doOnMac = action { true } else { false }
+        // Something to click for it is on screen: name it (Return points at it).
+        let pointing = howTo && howPreview?.query == text ? howPreview?.found : nil
         // The Library has something on it: name the source (Return answers from it on this Mac).
-        let source = !doIt && libraryPreview?.query == text ? libraryPreview?.source : nil
+        let source = pointing.map { "Points to “\($0.note)”" } ?? (!doIt && libraryPreview?.query == text ? libraryPreview?.source : nil)
         let answer = LauncherResult(id: "answer", kind: doIt ? .doOnMac : .askClaude, title: text, subtitle: source,
-                                    icon: .symbol(doIt ? "wand.and.stars" : "sparkles"), verb: doIt ? "Do" : "Ask",
+                                    icon: .symbol(pointing != nil ? "hand.point.up.left" : doIt ? "wand.and.stars" : "sparkles"),
+                                    verb: pointing != nil ? "Show" : doIt ? "Do" : "Ask",
                                     action: action, score: 0)
         // A command, a question or a selection: that's what you mean. A search: what matched.
         if isCommand || isQuestion || hasSelection || matches.isEmpty { return [answer] }
@@ -270,8 +275,7 @@ extension LauncherController {
         } else if let find = fileSearch(for: query) {
             openNewestFile(find)
         } else {
-            let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            canAskLibrary(text) ? answerFromLibrary(text) : submit(text)
+            ask(query.trimmingCharacters(in: .whitespacesAndNewlines))
         }
     }
 
@@ -328,15 +332,74 @@ extension LauncherController {
         case .doOnMac(let text):
             doOnMac(text)
         case .askClaude(let text):
-            canAskLibrary(text) ? answerFromLibrary(text) : submit(text)
+            ask(text)
         case .code(let text):
             submit(text)
         case .aboutSelection(let question):
             guard let selection = context?.selectedText else { submit(question); return }
             write(.ask, text: selection, question: question, claudePrompt: question)
         case .aboutScreen(let question):
-            answerAboutScreen(question)
+            ask(question, aboutScreen: true)
         }
+    }
+
+    /// A question: point at what to click when it's how to do something in the app in front,
+    /// otherwise answer it from the window, from the Library, or with Claude.
+    func ask(_ text: String, aboutScreen: Bool = false) {
+        let otherwise = { [self] in
+            if aboutScreen { answerAboutScreen(text) } else if canAskLibrary(text) { answerFromLibrary(text) } else { submit(text) }
+        }
+        guard canShowHow(text), let app = howApp else { otherwise(); return }
+        howTask?.cancel()
+        if let preview = howPreview, preview.query == text, preview.pid == app.processIdentifier {
+            if let found = preview.found { point(found) } else { otherwise() }
+            return
+        }
+        local = .thinking(text)
+        Task {
+            let found = await ShowHow.find(text, in: app)
+            guard local == .thinking(text) else { return }   // you typed something else meanwhile
+            local = nil
+            if let found { point(found) } else { otherwise() }
+        }
+    }
+
+    // MARK: Showing where to click
+
+    /// The app a "how do I…" question is about: the one you were in (AgentX's own window
+    /// when the launcher opened over it).
+    var howApp: NSRunningApplication? { contextApp ?? openedOver }
+
+    /// Whether to look for what to click: "how do I…" about the app in front, with the
+    /// on-device model ready and a way to see the app (Accessibility or Screen Recording).
+    func canShowHow(_ text: String) -> Bool {
+        guard conversation == nil, LocalCommands.shared.isAvailable, ShowHow.isHowTo(text), howApp != nil else { return false }
+        if includeContext, !dropped.contains(.selection), context?.selectedText != nil { return false }
+        return AXReader.isTrusted || ScreenGrabber.hasPermission
+    }
+
+    /// While you type a "how do I…" question: find what to click, so the answer row can
+    /// name it and Return points at once.
+    func lookUpOnScreen(_ text: String) {
+        howTask?.cancel()
+        guard canShowHow(text), let app = howApp, howPreview?.query != text else { return }
+        howTask = Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            let found = await ShowHow.find(text, in: app)
+            guard !Task.isCancelled, query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
+            howPreview = (text, app.processIdentifier, found)
+            let selectedID = results.indices.contains(selectedResult) ? results[selectedResult].id : nil
+            results = buildResults(text, files: fileQuery == text ? fileURLs : [])
+            selectedResult = results.firstIndex { $0.id == selectedID } ?? 0
+        }
+    }
+
+    /// Point at it and get out of the way. It never clicks.
+    private func point(_ found: ShowHow.Found) {
+        local = nil
+        hide()
+        PointerOverlay.shared.point(at: found.item.frame, label: found.note)
     }
 
     // MARK: The Library
@@ -354,7 +417,7 @@ extension LauncherController {
     /// and Return has the passages ready.
     func lookUpInLibrary(_ text: String) {
         libraryTask?.cancel()
-        guard canAskLibrary(text), libraryPreview?.query != text else { return }
+        guard canAskLibrary(text), !canShowHow(text), libraryPreview?.query != text else { return }
         libraryTask = Task {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }

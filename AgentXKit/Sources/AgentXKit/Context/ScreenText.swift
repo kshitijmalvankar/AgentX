@@ -25,11 +25,29 @@ enum ScreenText {
         let shot = try await ScreenGrabber.captureImage(of: app, maxDimension: 3000)
         let image = shot.image, frame = shot.frame
         return try await Task.detached(priority: .userInitiated) {
-            guard let box = try bestMatch(for: target, in: image) else { return nil }
-            // Vision's boxes are 0…1 with the origin at the bottom-left of the image.
-            return CGRect(x: frame.minX + box.minX * frame.width, y: frame.minY + (1 - box.maxY) * frame.height,
-                          width: box.width * frame.width, height: box.height * frame.height)
+            try bestMatch(for: target, in: image).map { onScreen($0, in: frame) }
         }.value
+    }
+
+    /// The short lines in `app`'s front window (buttons, links, headings, menus in a web
+    /// page), with where each is on screen, top to bottom.
+    static func labels(in app: NSRunningApplication, maxLength: Int = 40) async throws -> [(text: String, frame: CGRect)] {
+        let shot = try await ScreenGrabber.captureImage(of: app, maxDimension: 3000)
+        let image = shot.image, frame = shot.frame
+        return try await Task.detached(priority: .userInitiated) {
+            try recognize(image).compactMap { line -> (text: String, frame: CGRect)? in
+                let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard text.count >= 2, text.count <= maxLength, text.split(separator: " ").count <= 6 else { return nil }
+                return (text, onScreen(line.box, in: frame))
+            }
+        }.value
+    }
+
+    /// A Vision box (0…1, origin at the bottom-left of the image) → screen coordinates
+    /// (origin at the top-left of the main screen) of the window it came from.
+    nonisolated private static func onScreen(_ box: CGRect, in frame: CGRect) -> CGRect {
+        CGRect(x: frame.minX + box.minX * frame.width, y: frame.minY + (1 - box.maxY) * frame.height,
+               width: box.width * frame.width, height: box.height * frame.height)
     }
 
     /// The text in an image (a circled part of the screen), top to bottom.

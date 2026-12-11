@@ -72,6 +72,65 @@ enum ScreenTargets {
         return (best?.match, seen)
     }
 
+    /// The labelled controls in the app's front window that are on screen (buttons, links,
+    /// fields, tabs…), so "how do I…" can pick one. Not rows of lists, and not the menu bar
+    /// (see `menuCommands`).
+    static func controls(pid: pid_t, limit: Int = 80) -> [Match] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let mine = pid == ProcessInfo.processInfo.processIdentifier
+        guard let window: AXUIElement = (mine ? nil : value(app, kAXFocusedWindowAttribute)) ?? value(app, kAXMainWindowAttribute) else { return [] }
+        let bounds = frame(of: window)
+        let skipped: Set<String> = ["AXRow", "AXCell", "AXMenuBarItem", "AXMenuItem"]
+        let titleBar: Set<String> = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
+        var out: [Match] = [], labels = Set<String>()
+        var queue = [(window, 0)], visited = 0
+        let deadline = Date().addingTimeInterval(1.0)
+        while !queue.isEmpty, visited < 4_000, Date() < deadline, out.count < limit {
+            let (element, depth) = queue.removeFirst()
+            visited += 1
+            let role: String = value(element, kAXRoleAttribute) ?? ""
+            if actionable.contains(role), !skipped.contains(role), !titleBar.contains(value(element, kAXSubroleAttribute) ?? ""),
+               let label = label(of: element, role: role), label.count <= 60,
+               let f = frame(of: element), f.width > 1, f.height > 1, bounds.map({ $0.intersects(f) }) ?? true,
+               labels.insert(label.lowercased()).inserted {
+                out.append(Match(label: label, role: role, frame: f))
+            }
+            if depth < 30, role != "AXMenu", let children: [AXUIElement] = value(element, kAXChildrenAttribute) {
+                queue += children.map { ($0, depth + 1) }
+            }
+        }
+        return out
+    }
+
+    /// The commands in the app's menus ("File", "New Window"), each with where its menu is in
+    /// the menu bar: a closed menu has no place on screen, so the pointer goes to the menu.
+    /// Not the Apple menu. Greyed-out commands too: an app in the background often shows
+    /// them greyed out until its menu opens.
+    static func menuCommands(pid: pid_t, perMenu: Int = 25, limit: Int = 120) -> [(menu: String, command: String, frame: CGRect)] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let bar: AXUIElement = value(app, kAXMenuBarAttribute),
+              let menus: [AXUIElement] = value(bar, kAXChildrenAttribute) else { return [] }
+        var out: [(menu: String, command: String, frame: CGRect)] = []
+        let deadline = Date().addingTimeInterval(0.8)
+        for item in menus.dropFirst() {
+            guard let title: String = value(item, kAXTitleAttribute), !title.isEmpty, let place = frame(of: item),
+                  let menu = (value(item, kAXChildrenAttribute) as [AXUIElement]?)?.first,
+                  let commands: [AXUIElement] = value(menu, kAXChildrenAttribute) else { continue }
+            var taken = 0
+            for command in commands {
+                guard out.count < limit, Date() < deadline else { return out }
+                guard taken < perMenu, let name: String = value(command, kAXTitleAttribute),
+                      !name.trimmingCharacters(in: .whitespaces).isEmpty, !name.hasPrefix("<<") else { continue }
+                out.append((title, name, place))
+                taken += 1
+            }
+        }
+        return out
+    }
+
     /// The text that names an element. Never a secure field's value.
     private static func label(of element: AXUIElement, role: String) -> String? {
         let keys = role == "AXSecureTextField" || role == "AXTextField" || role == "AXTextArea"

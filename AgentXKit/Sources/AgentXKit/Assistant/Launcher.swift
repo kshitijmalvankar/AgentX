@@ -41,6 +41,9 @@ final class LauncherController {
     /// The Library's best source for what's typed, once it's been looked up (shown under the answer row).
     var libraryPreview: (query: String, source: String)?
     @ObservationIgnored var libraryTask: Task<Void, Never>?
+    /// What to click for a "how do I…" question, once it's been looked up (nil found: nothing fits).
+    var howPreview: (query: String, pid: pid_t, found: ShowHow.Found?)?
+    @ObservationIgnored var howTask: Task<Void, Never>?
 
     // MARK: Screen context
 
@@ -158,6 +161,7 @@ final class LauncherController {
             query = ""
             outsideRequest = nil
             openedOver = NSWorkspace.shared.frontmostApplication
+            howPreview = nil
             AppIndex.shared.refreshIfNeeded()
             LocalCommands.shared.prewarm()
         }
