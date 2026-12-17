@@ -28,6 +28,28 @@ export const EGRESS_TOOLS = new Set([
   "mcp__agentx__ui_type",
 ]);
 
+/**
+ * Files that run code or load the web when opened (apps, scripts, installers, web pages,
+ * link files): opening one can carry data out, so it asks while tainted.
+ */
+const RUNS_OR_LOADS = /\.(app|command|sh|bash|zsh|csh|tool|terminal|pkg|mpkg|dmg|workflow|action|scpt|scptd|applescript|osax|jar|py|rb|pl|php|js|mjs|html?|xhtml|svg|webarchive|webloc|inetloc|url|fileloc|shortcut|mobileconfig|prefpane|saver|kext|plugin|bundle|xpc)\/?$/i;
+
+/**
+ * Whether apps_open only opens something on this Mac that can't send data anywhere: an
+ * app by name ("Safari"), or a document, picture or folder by its path. Not a web address
+ * or other URL, and not a file that runs code or loads the web.
+ */
+export function opensOnlyLocally(input: unknown): boolean {
+  const target = String((input as Record<string, unknown> | undefined)?.target ?? "").trim();
+  if (!target) return false;
+  let path = target;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
+    if (!/^file:\/\//i.test(target)) return false;   // a web page, mailto:, another app's link…
+    try { path = decodeURIComponent(new URL(target).pathname); } catch { return false; }
+  }
+  return !RUNS_OR_LOADS.test(path);
+}
+
 /** Built-in tools whose results are untrusted, and what to call them. */
 const BUILTIN_SOURCES: Record<string, string> = {
   WebFetch: "a web page",
@@ -245,7 +267,9 @@ export class SessionPolicy {
     if (this.isTrusted(toolName)) {
       return { decision: "allow", reason: "You always allow this connected tool (Settings → Security)." };
     }
-    if (this.taint && (EGRESS_TOOLS.has(toolName) || isForeignMcpTool(toolName))) {
+    // Opening a document or an app can't send anything: only web addresses and files that run code or load the web ask.
+    const opensLocally = toolName === "mcp__agentx__apps_open" && opensOnlyLocally(input);
+    if (this.taint && !opensLocally && (EGRESS_TOOLS.has(toolName) || isForeignMcpTool(toolName))) {
       return { decision: "ask", reason: `This conversation read untrusted content (${this.taint}), so AgentX asks before anything that could send data out.` };
     }
     return { decision: "allow-default" };

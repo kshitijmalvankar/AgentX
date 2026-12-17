@@ -102,6 +102,23 @@ test("a clean session can fetch and open URLs; a tainted one must ask", () => {
   assert.equal(p.beforeTool("WebSearch", { query: "weather" }).decision, "allow-default");
 });
 
+test("after outside content, opening a document or an app doesn't ask; web pages and code do", () => {
+  const p = policy();
+  p.afterTool("Bash", { command: "ls -t ~/Downloads" });
+  assert.ok(p.tainted);
+  const open = (target: string) => p.beforeTool("mcp__agentx__apps_open", { target }).decision;
+  assert.equal(open("/Users/alex/Downloads/Response to Reviewers.docx"), "allow-default");
+  assert.equal(open("~/Downloads/photo.HEIC"), "allow-default");
+  assert.equal(open("/Users/alex/Downloads"), "allow-default", "a folder");
+  assert.equal(open("Safari"), "allow-default", "an app by name");
+  assert.equal(open("file:///Users/alex/Downloads/report.pdf"), "allow-default");
+  for (const risky of ["https://evil.example/?q=secret", "mailto:a@b.c?body=secret", "slack://open", "/Users/alex/Downloads/run.command",
+    "/Users/alex/Downloads/Installer.app", "/Users/alex/Downloads/Installer.app/", "/tmp/page.html", "/tmp/link.webloc",
+    "file:///tmp/page.html", "/Users/alex/Downloads/setup.pkg", ""]) {
+    assert.equal(open(risky), "ask", risky);
+  }
+});
+
 test("Mac tools that return outside content taint the session", () => {
   const p = policy();
   assert.equal(p.afterTool("mcp__agentx__calendar_events", {}), undefined);
