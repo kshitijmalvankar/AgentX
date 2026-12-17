@@ -421,4 +421,17 @@ struct AddingTests {
         #expect(event.toolCall?.args["durationMinutes"]?.int == 30)
         #expect(event.details.last == "30 minutes")
     }
+
+    @Test func aShortSpokenReplyAnswersTheCard() {
+        #expect(LauncherController.spokenReply("Add") == .yes)
+        #expect(LauncherController.spokenReply("yes please") == .yes)
+        #expect(LauncherController.spokenReply("go ahead") == .yes)
+        #expect(LauncherController.spokenReply("send it.") == .yes)
+        #expect(LauncherController.spokenReply("cancel") == .no)
+        #expect(LauncherController.spokenReply("no thanks") == .no)
+        #expect(LauncherController.spokenReply("undo") == .undo)
+        #expect(LauncherController.spokenReply("take it back") == .undo)
+        #expect(LauncherController.spokenReply("add milk to my shopping list") == nil, "a new request")
+        #expect(LauncherController.spokenReply("what's on my calendar today") == nil)
+    }
 }

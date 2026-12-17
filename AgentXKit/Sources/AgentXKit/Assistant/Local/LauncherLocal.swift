@@ -536,6 +536,25 @@ extension LauncherController {
         }
     }
 
+    /// A short spoken reply to the card that's showing: "add", "yes", "send it" or "cancel",
+    /// "no"; "undo" after something was added. Nil when it's a new request.
+    enum SpokenReply: Equatable { case yes, no, undo }
+
+    nonisolated static func spokenReply(_ heard: String) -> SpokenReply? {
+        let words = heard.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init)
+        guard let first = words.first, words.count <= 4 else { return nil }
+        if ["undo", "remove", "delete"].contains(first) && words.count <= 3 || words.starts(with: ["take", "it"]) { return .undo }
+        let yes: Set<String> = ["yes", "yeah", "yep", "ok", "okay", "sure", "add", "send", "run", "quit", "create", "confirm", "do", "go", "please", "save"]
+        let no: Set<String> = ["no", "nope", "cancel", "stop", "don't", "never"]
+        if no.contains(first) { return .no }
+        if yes.contains(first) {
+            // "add milk to my list" is a new request; "add it", "yes please", "go ahead" are replies.
+            let fillers: Set<String> = ["it", "that", "this", "please", "ahead", "yes", "sure", "thanks", "now"]
+            return words.dropFirst().allSatisfy(fillers.contains) ? .yes : nil
+        }
+        return nil
+    }
+
     /// Run one of AgentX's Mac tools for you, and log it.
     func run(name: String, args: JSONValue, done: String, closeAfter: Bool, readTitle: String? = nil, undoable: Bool = false) async {
         let output = await MacToolbox.invoke(name: name, arguments: args, origin: "Launcher")
@@ -727,6 +746,13 @@ extension LauncherController {
     /// Spoken: the same choice as typing (a command, an app, a question about your
     /// selection or screen on this Mac); questions for Claude keep read-aloud.
     func routeSpoken(_ heard: String) {
+        // A reply to the card that's showing ("add", "yes", "cancel", "undo"), not a new request.
+        switch (local, Self.spokenReply(heard)) {
+        case (.confirm(let plan)?, .yes?): Task { await execute(plan) }; return
+        case (.confirm?, .no?): local = nil; return
+        case (.done(_, let undo?)?, .undo?): undoAdded(undo); return
+        default: break
+        }
         query = heard
         // Spoken file searches show the files to pick from.
         if fileSearch(for: heard) != nil { updateResults(); return }
