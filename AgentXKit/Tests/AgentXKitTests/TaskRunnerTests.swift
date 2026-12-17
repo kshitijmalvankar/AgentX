@@ -254,3 +254,23 @@ struct QuitKindTests {
         #expect(QuitKind.from(hasEvent: true, reason: nil, senderPID: 501, sender: "com.example.updater") == .script)
     }
 }
+
+@Suite("Long task banner")
+struct TaskBannerTests {
+    @Test func theSummaryOpensWithItsFirstParagraph() {
+        let summary = "I added `calc.py` and committed it.\nAll 4 tests pass.\n\n- **Behaviour:** prints 5\n- **Tests:** four"
+        #expect(TaskBanner.firstParagraph(summary) == "I added `calc.py` and committed it. All 4 tests pass.")
+        #expect(TaskBanner.firstParagraph("- only a list\n- here") == "")
+        #expect(String(TaskBanner.markdown("I added **calc.py**").characters) == "I added calc.py")
+    }
+}
+
+@Suite("Long task names")
+struct LongTaskNameTests {
+    @Test func longGoalsAreCutAtAWord() {
+        #expect(LongTask.shorten("Add a CLI with tests") == "Add a CLI with tests")
+        let long = "Create a small Python command-line calculator in calc.py with add, subtract and multiply"
+        #expect(LongTask.shorten(long) == "Create a small Python command-line calculator…")
+        #expect(LongTask.shorten("Line one\nline two") == "Line one line two")
+    }
+}

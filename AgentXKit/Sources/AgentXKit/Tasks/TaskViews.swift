@@ -37,9 +37,11 @@ struct TaskBanner: View {
                 .font(.caption)
                 .foregroundStyle(.tertiary)
             if case .finished(let summary, _) = task.status {
-                Text(summary)
+                // The opening of Claude's summary: the whole of it is its last message below.
+                let opening = Self.firstParagraph(summary)
+                Text(Self.markdown(opening.isEmpty ? summary : opening))
                     .textSelection(.enabled)
-                    .lineLimit(8)
+                    .lineLimit(3)
                     .padding(.top, 2)
             }
         }
@@ -73,7 +75,26 @@ struct TaskBanner: View {
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
-        .controlSize(.small)
+        .imageScale(.large)
+    }
+
+    /// Up to the first blank line or list.
+    static func firstParagraph(_ text: String) -> String {
+        var lines: [Substring] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                if lines.isEmpty { continue } else { break }
+            }
+            lines.append(line)
+        }
+        return lines.joined(separator: " ")
+    }
+
+    /// Bold, code and links shown as such.
+    static func markdown(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
     }
 
     /// "Worked 1 h 20 min · No time limit · Started 9:40 am"

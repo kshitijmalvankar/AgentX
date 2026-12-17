@@ -236,7 +236,9 @@ final class TaskRunner {
         let seconds = (result["duration_ms"]?.number ?? 0) / 1000
         let progress = trackers[task.id]?.progress
         let failed = isError && turn.finished == nil && !turn.stoppedByYou && turn.rateLimit?.status != "rejected"
+        let title = sessionTitle(task)
         guard let updated = store.update(task.id, now: now(), { t in
+            if let title { t.title = title }
             t.workSeconds += seconds
             if let progress { t.progress = progress }
             if failed { t.interruptions.append(self.now()) }
@@ -289,22 +291,22 @@ final class TaskRunner {
         case .waitForPlan(let until):
             store.update(id, now: now()) { $0.status = .waitingForPlan(until: until) }
             record("waiting", "for the plan to reset at \(until.formatted(date: .omitted, time: .shortened))", task)
-            notify("\(task.title) is waiting", "Your plan's 5-hour limit ran out. It carries on at \(until.formatted(date: .omitted, time: .shortened)).")
+            notify("\(name(task)) is waiting", "Your plan's 5-hour limit ran out. It carries on at \(until.formatted(date: .omitted, time: .shortened)).")
             schedule(id, at: until, message: Self.afterPlanReset)
         case .finish(let summary, let blocked):
             store.update(id, now: now()) { $0.status = .finished(summary: summary, blocked: blocked) }
             conversation(of: task)?.taskGoal = nil
             record(blocked ? "blocked" : "finished", summary, task)
-            notify(blocked ? "\(task.title) needs you" : "\(task.title) is done", summary)
+            notify(blocked ? "\(name(task)) needs you" : "\(name(task)) is done", summary)
         case .stop(let reason):
             store.update(id, now: now()) { $0.status = .stopped(reason: reason) }
             conversation(of: task)?.taskGoal = nil
             record("stopped", reason, task)
-            notify("\(task.title) stopped", "It stopped because \(reason).")
+            notify("\(name(task)) stopped", "It stopped because \(reason).")
         case .pause(let reason):
             store.update(id, now: now()) { $0.status = .paused(reason: reason, resumeOnLaunch: false) }
             record("paused", reason, task)
-            notify("\(task.title) paused", "It paused because \(reason).")
+            notify("\(name(task)) paused", "It paused because \(reason).")
         }
         updateKeepAwake()
     }
@@ -367,6 +369,18 @@ final class TaskRunner {
     private func conversation(of task: LongTask) -> Conversation? {
         guard let sessions else { return nil }
         return sessions.conversations[task.conversationID] ?? task.sessionId.flatMap(sessions.conversation(forSessionId:))
+    }
+
+    /// Claude Code's title for the task's session ("Calc.py command-line calculator"), once it has one.
+    private func sessionTitle(_ task: LongTask) -> String? {
+        guard let id = task.sessionId, let title = sessions?.sessions.first(where: { $0.sessionId == id })?.title,
+              !title.isEmpty, !task.goal.hasPrefix(title) else { return nil }
+        return title
+    }
+
+    /// A short name for notifications.
+    private func name(_ task: LongTask) -> String {
+        LongTask.shorten(sessionTitle(task) ?? task.title)
     }
 
     private func isNeedsYou(_ task: LongTask) -> Bool {

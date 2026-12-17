@@ -126,6 +126,15 @@ public struct LongTask: Codable, Identifiable, Sendable, Equatable {
         return parts.joined(separator: " · ")
     }
 
+    /// "Create a small Python command-line…": at most `limit` characters, cut at a word.
+    public static func shorten(_ text: String, limit: Int = 48) -> String {
+        let flat = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        guard flat.count > limit else { return flat }
+        let cut = flat.prefix(limit)
+        let end = cut.lastIndex(of: " ") ?? cut.endIndex
+        return String(cut[..<end]).trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)) + "…"
+    }
+
     /// "1 h 20 min" of working time.
     public var workTimeLabel: String {
         let minutes = Int(workSeconds / 60)
