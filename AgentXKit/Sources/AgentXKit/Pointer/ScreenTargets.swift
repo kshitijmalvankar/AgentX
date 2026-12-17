@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Synchronization
 
 /// Finding something on screen by its label (Accessibility), or by a spot in
 /// the last picture AgentX took (Look at Window or screen_look).
@@ -34,8 +35,7 @@ enum ScreenTargets {
         let app = AXUIElementCreateApplication(pid)
         // Short waits: a busy app shouldn't hold the search up (each element asks several things).
         AXUIElementSetMessagingTimeout(app, 0.2)
-        // Electron and Chromium apps (Slack, VS Code, the Claude app…) build their tree only when asked.
-        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        switchOnTree(app, pid: pid)
         var roots: [AXUIElement] = []
         func add(_ element: AXUIElement?) {
             guard let element, !roots.contains(where: { CFEqual($0, element) }) else { return }
@@ -78,27 +78,29 @@ enum ScreenTargets {
     static func controls(pid: pid_t, limit: Int = 80) -> [Match] {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
-        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        switchOnTree(app, pid: pid)
         let mine = pid == ProcessInfo.processInfo.processIdentifier
-        guard let window: AXUIElement = (mine ? nil : value(app, kAXFocusedWindowAttribute)) ?? value(app, kAXMainWindowAttribute) else { return [] }
+        guard let window = frontWindow(of: app, skipFocused: mine) else { return [] }
         let bounds = frame(of: window)
         let skipped: Set<String> = ["AXRow", "AXCell", "AXMenuBarItem", "AXMenuItem"]
         let titleBar: Set<String> = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
         var out: [Match] = [], labels = Set<String>()
-        var queue = [(window, 0)], visited = 0
-        let deadline = Date().addingTimeInterval(1.0)
-        while !queue.isEmpty, visited < 4_000, Date() < deadline, out.count < limit {
-            let (element, depth) = queue.removeFirst()
-            visited += 1
-            let role: String = value(element, kAXRoleAttribute) ?? ""
-            if actionable.contains(role), !skipped.contains(role), !titleBar.contains(value(element, kAXSubroleAttribute) ?? ""),
-               let label = label(of: element, role: role), label.count <= 60,
-               let f = frame(of: element), f.width > 1, f.height > 1, bounds.map({ $0.intersects(f) }) ?? true,
+        var queue = [(window, 0)], next = 0
+        let deadline = Date().addingTimeInterval(1.5)
+        while next < queue.count, next < 6_000, Date() < deadline, out.count < limit {
+            let (element, depth) = queue[next]
+            next += 1
+            guard let node = node(element) else { continue }
+            // Scrolled out of view (earlier messages, the rest of a long page): nothing in it is on screen.
+            if let f = node.frame, f.width > 0, f.height > 0, let bounds, !bounds.intersects(f) { continue }
+            if actionable.contains(node.role), !skipped.contains(node.role), !titleBar.contains(node.subrole ?? ""),
+               let label = label(of: node, element: element), label.count <= 60,
+               let f = node.frame, f.width > 1, f.height > 1,
                labels.insert(label.lowercased()).inserted {
-                out.append(Match(label: label, role: role, frame: f))
+                out.append(Match(label: label, role: node.role, frame: f))
             }
-            if depth < 30, role != "AXMenu", let children: [AXUIElement] = value(element, kAXChildrenAttribute) {
-                queue += children.map { ($0, depth + 1) }
+            if depth < 40, node.role != "AXMenu", node.role != "AXStaticText" {
+                queue += node.children.map { ($0, depth + 1) }
             }
         }
         return out
@@ -109,21 +111,95 @@ enum ScreenTargets {
     static func control(_ wanted: String, at place: CGRect, pid: pid_t) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
-        guard let window: AXUIElement = value(app, kAXFocusedWindowAttribute) ?? value(app, kAXMainWindowAttribute) else { return nil }
-        var queue = [(window, 0)], visited = 0
-        let deadline = Date().addingTimeInterval(1.0)
-        while !queue.isEmpty, visited < 4_000, Date() < deadline {
-            let (element, depth) = queue.removeFirst()
-            visited += 1
-            let role: String = value(element, kAXRoleAttribute) ?? ""
-            if label(of: element, role: role) == wanted, let f = frame(of: element),
-               abs(f.midX - place.midX) < 8, abs(f.midY - place.midY) < 8 {
-                return element
+        guard let window = frontWindow(of: app) else { return nil }
+        var queue = [(window, 0)], next = 0
+        let deadline = Date().addingTimeInterval(1.5)
+        while next < queue.count, next < 6_000, Date() < deadline {
+            let (element, depth) = queue[next]
+            next += 1
+            guard let node = node(element) else { continue }
+            if let f = node.frame, f.width > 0, f.height > 0 {
+                // Not where the control was: neither it nor anything in it.
+                if !f.insetBy(dx: -8, dy: -8).contains(CGPoint(x: place.midX, y: place.midY)) { continue }
+                if abs(f.midX - place.midX) < 8, abs(f.midY - place.midY) < 8, label(of: node, element: element) == wanted { return element }
             }
-            if depth < 30, role != "AXMenu", let children: [AXUIElement] = value(element, kAXChildrenAttribute) {
-                queue += children.map { ($0, depth + 1) }
+            if depth < 40, node.role != "AXMenu", node.role != "AXStaticText" {
+                queue += node.children.map { ($0, depth + 1) }
             }
         }
+        return nil
+    }
+
+    /// The window to look in: the focused one, else the main one, else the first ordinary
+    /// one (an app in the background may report neither, Electron apps especially).
+    static func frontWindow(of app: AXUIElement, skipFocused: Bool = false) -> AXUIElement? {
+        if !skipFocused, let window: AXUIElement = value(app, kAXFocusedWindowAttribute) { return window }
+        if let window: AXUIElement = value(app, kAXMainWindowAttribute) { return window }
+        let windows: [AXUIElement] = value(app, kAXWindowsAttribute) ?? []
+        return windows.first { (value($0, kAXSubroleAttribute) as String?) == kAXStandardWindowSubrole } ?? windows.first
+    }
+
+    /// Electron apps (the Claude app, Slack, VS Code…) build their accessibility tree only
+    /// when asked, and the first time it takes a moment: ask, and wait once per app.
+    static func switchOnTree(_ app: AXUIElement, pid: pid_t) {
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        guard isElectron(pid), treesSwitchedOn.withLock({ $0.insert(pid).inserted }) else { return }
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+
+    private static let treesSwitchedOn = Mutex<Set<pid_t>>([])
+
+    static func isElectron(_ pid: pid_t) -> Bool {
+        guard let url = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return false }
+        return FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+    }
+
+    /// What a walk needs to know about an element.
+    struct Node {
+        var role: String
+        var subrole: String?
+        var title: String?
+        var description: String?
+        var help: String?
+        var frame: CGRect?
+        var children: [AXUIElement]
+    }
+
+    private static let nodeAttributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+                                         kAXHelpAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute]
+
+    /// An element's role, labels, place and children in one round trip: in Electron and
+    /// Chromium apps each question goes to another process, so asking one by one is slow.
+    static func node(_ element: AXUIElement) -> Node? {
+        var raw: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, nodeAttributes as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
+              let values = raw as [AnyObject]?, values.count == 8 else { return nil }
+        func text(_ i: Int) -> String? { (values[i] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        func axValue(_ i: Int, _ type: AXValueType) -> AXValue? {
+            guard CFGetTypeID(values[i]) == AXValueGetTypeID() else { return nil }
+            let v = unsafeBitCast(values[i], to: AXValue.self)
+            return AXValueGetType(v) == type ? v : nil
+        }
+        var place: CGRect?
+        if let p = axValue(5, .cgPoint), let s = axValue(6, .cgSize) {
+            var point = CGPoint.zero, size = CGSize.zero
+            if AXValueGetValue(p, .cgPoint, &point), AXValueGetValue(s, .cgSize, &size) { place = CGRect(origin: point, size: size) }
+        }
+        let children = CFGetTypeID(values[7]) == CFArrayGetTypeID() ? (values[7] as? [AXUIElement] ?? []) : []
+        return Node(role: text(0) ?? "", subrole: text(1), title: text(2), description: text(3), help: text(4), frame: place, children: children)
+    }
+
+    /// The same label as `label(of:role:)`, asking only for what the node doesn't have.
+    static func label(of node: Node, element: AXUIElement) -> String? {
+        let typed = ["AXSecureTextField", "AXTextField", "AXTextArea"].contains(node.role)
+        for text in [node.title, node.description] {
+            if let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty, trimmed.count <= 120 { return trimmed }
+        }
+        if let text: String = value(element, typed ? "AXPlaceholderValue" : kAXValueAttribute) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, trimmed.count <= 120 { return trimmed }
+        }
+        if let trimmed = node.help?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty, trimmed.count <= 120 { return trimmed }
         return nil
     }
 
