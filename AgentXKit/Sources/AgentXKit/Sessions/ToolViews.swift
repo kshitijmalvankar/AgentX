@@ -80,6 +80,8 @@ struct ToolCallCard: View {
 struct ToolInputView: View {
     let name: String
     let input: JSONValue
+    /// Labelled rows instead of JSON, for tools whose input isn't code (approval cards).
+    var plain = false
 
     var body: some View {
         switch name {
@@ -107,7 +109,7 @@ struct ToolInputView: View {
                 }
             }
         default:
-            OutputBlock(text: input.prettyPrinted(), isError: false, maxLines: 30)
+            if plain { InputFields(input: input) } else { OutputBlock(text: input.prettyPrinted(), isError: false, maxLines: 30) }
         }
     }
 }
@@ -155,7 +157,7 @@ struct TaintBadge: View {
 struct ApprovalCard: View {
     let approval: ApprovalRequest
     let answer: (ApprovalAnswer) -> Void
-    @State private var showDetails = true
+    @State private var showDetails = false
     @State private var denyReason = ""
     @State private var showDenyReason = false
 
@@ -168,36 +170,54 @@ struct ApprovalCard: View {
         }
     }
 
+    /// AgentX's own words for the request; for a tool it doesn't know, Claude Code's title
+    /// ("Claude wants to read foo.txt") without the "Claude wants to" the card already says.
+    private func title(_ request: (title: String, detail: String?)) -> String {
+        guard request.title == ToolPresentation.displayName(approval.toolName), let given = approval.title else { return request.title }
+        let rest = given.hasPrefix("Claude wants to ") ? String(given.dropFirst("Claude wants to ".count)) : given
+        return rest.prefix(1).uppercased() + rest.dropFirst()
+    }
+
+    /// Code is the point of these, so it shows; for everything else the sentence says it.
+    private var showsCode: Bool { ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit"].contains(approval.toolName) }
+
     private var permissionCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top) {
-                Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+        let request = ToolPresentation.request(name: approval.toolName, input: approval.input, cwd: approval.cwd)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                RequestIcon(toolName: approval.toolName, input: approval.input)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(approval.headline).fontWeight(.semibold)
-                    if let detail = approval.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
-                    if let reason = approval.decisionReason, reason != approval.policyReason {
-                        Text(reason).font(.caption).foregroundStyle(.secondary)
+                    Text(approval.automationName.map { "\($0) wants to" } ?? "Claude wants to")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(title(request))
+                        .font(.headline)
+                        .lineLimit(2)
+                    if let detail = request.detail ?? approval.detail {
+                        Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
                     }
-                    if let path = approval.blockedPath { Text(path.abbreviatingHome).font(.caption.monospaced()).foregroundStyle(.secondary) }
                 }
-                Spacer()
-                Button(showDetails ? "Hide details" : "Details") { showDetails.toggle() }
-                    .buttonStyle(.link)
-                    .font(.caption)
+                Spacer(minLength: 0)
             }
 
-            if let origin = approval.automationName {
-                Label("From \(origin), which runs on its own", systemImage: "clock.arrow.2.circlepath")
+            if let reason = approval.decisionReason, reason != approval.policyReason {
+                Text(reason).font(.callout).foregroundStyle(.secondary)
+            }
+            if let path = approval.blockedPath {
+                Label(path.abbreviatingHome, systemImage: "folder").font(.callout).foregroundStyle(.secondary)
+            }
+            if let taint = approval.taint, approval.policyReason != nil {
+                Label("Asking first because this chat has read \(taint).", systemImage: "lock.shield")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .help("AgentX's security policy: after reading text other people wrote, anything that could send data out asks you first. See Settings → Security.")
+            } else if let reason = approval.policyReason {
+                Label(reason, systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
             }
-            if let reason = approval.policyReason {
-                Label(reason, systemImage: "checkmark.shield")
-                    .font(.callout)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.orange.opacity(0.1), in: .rect(cornerRadius: Radius.inset))
-                    .help("AgentX's security policy: once a conversation has read content other people wrote, anything that could send data out asks first. See Settings → Security.")
+            if approval.automationName != nil {
+                Label("It runs on its own, so nobody else saw this.", systemImage: "clock.arrow.2.circlepath")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             if approval.recentRiskyActions > 3 {
                 Label("This is request \(approval.recentRiskyActions) in the last 10 minutes. Check it's what you expect.", systemImage: "exclamationmark.triangle")
@@ -205,22 +225,30 @@ struct ApprovalCard: View {
                     .foregroundStyle(.orange)
             }
 
-            if showDetails {
-                ToolInputView(name: approval.toolName, input: approval.input)
+            if showsCode || showDetails {
+                ToolInputView(name: approval.toolName, input: approval.input, plain: !showsCode)
             }
 
             if showDenyReason {
-                TextField("Tell Claude what to do instead (optional)", text: $denyReason)
+                TextField("Tell Claude what to do instead", text: $denyReason)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { answer(.deny(denyReason)) }
             }
 
-            HStack {
-                Button(showDenyReason ? "Deny" : "Deny…", role: .destructive) {
-                    if showDenyReason { answer(.deny(denyReason)) } else { showDenyReason = true }
+            HStack(spacing: 8) {
+                Button("Don't Allow", role: .destructive) { answer(.deny(showDenyReason ? denyReason : nil)) }
+                    .secondaryButton()
+                    .keyboardShortcut(approval.defaultToNo ? .defaultAction : .cancelAction)
+                Menu {
+                    if !showsCode { Button(showDetails ? "Hide Details" : "Show Details") { showDetails.toggle() } }
+                    Button("Tell Claude What to Do Instead…") { showDenyReason = true }
+                } label: {
+                    Image(systemName: "ellipsis")
                 }
-                .secondaryButton()
-                .keyboardShortcut(approval.defaultToNo ? .defaultAction : .cancelAction)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More")
                 Spacer()
                 if approval.canAlwaysAllow || approval.canTrustTool {
                     Button(approval.canAlwaysAllow ? approval.alwaysAllowLabel ?? "Always Allow" : "Always Allow") { answer(.allowAlways) }
@@ -234,8 +262,106 @@ struct ApprovalCard: View {
                     .keyboardShortcut(approval.defaultToNo ? .init("y", modifiers: .command) : .defaultAction)
             }
         }
-        .padding(12)
-        .glassEffect(.regular.tint(.orange.opacity(0.15)), in: .agentCard)
+        .padding(14)
+        .glassEffect(.regular.tint(.orange.opacity(0.08)), in: .agentCard)
+    }
+}
+
+/// The thing a request is about: the file's or app's own icon, or a symbol for the action.
+private struct RequestIcon: View {
+    let toolName: String
+    let input: JSONValue
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                Image(systemName: Self.symbol(for: toolName))
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(.orange)
+                    .frame(width: 36, height: 36)
+                    .background(.orange.opacity(0.15), in: .rect(cornerRadius: 9))
+            }
+        }
+        .frame(width: 36, height: 36)
+        .accessibilityHidden(true)
+    }
+
+    private var image: NSImage? {
+        let path = input["target"]?.string ?? input["path"]?.string ?? input["file_path"]?.string ?? input["from"]?.string
+        guard let path, !path.isEmpty else { return nil }
+        if path.hasPrefix("/") || path.hasPrefix("~") || path.hasPrefix("file://") {
+            let full = path.hasPrefix("file://") ? (URL(string: path)?.path ?? path) : (path as NSString).expandingTildeInPath
+            return FileManager.default.fileExists(atPath: full) ? NSWorkspace.shared.icon(forFile: full) : nil
+        }
+        // An app by name ("Safari").
+        guard toolName.hasSuffix("apps_open") || toolName.hasSuffix("apps_quit"), !path.contains(":"),
+              let app = AppIndex.shared.matches(path, limit: 1).first, app.1 >= 90 else { return nil }
+        return AppIndex.shared.icon(for: app.0.url)
+    }
+
+    static func symbol(for tool: String) -> String {
+        let name = tool.hasPrefix("mcp__agentx__") ? String(tool.dropFirst("mcp__agentx__".count)) : tool
+        switch name {
+        case "calendar_create_event": return "calendar.badge.plus"
+        case "reminders_create", "reminders_complete": return "checklist"
+        case "files_trash": return "trash"
+        case "files_move": return "folder"
+        case "apps_open": return "arrow.up.forward.app"
+        case "apps_quit": return "xmark.app"
+        case "shortcuts_run": return "square.stack.3d.up"
+        case "mail_draft", "mail_send": return "envelope"
+        case "messages_send": return "message"
+        case "notes_create": return "note.text"
+        case "clipboard_read", "clipboard_write": return "doc.on.clipboard"
+        case "memory_save", "memory_forget": return "brain"
+        case "system_appearance": return "circle.lefthalf.filled"
+        case "system_volume": return "speaker.wave.2"
+        case "ui_type": return "keyboard"
+        case "ui_click", "screen_point": return "cursorarrow.click"
+        default: return ToolPresentation.symbol(for: tool)
+        }
+    }
+}
+
+/// A tool's input as labelled rows in ordinary type ("Target  ~/Downloads/Report.docx"),
+/// for tools whose input isn't code.
+struct InputFields: View {
+    let input: JSONValue
+
+    var body: some View {
+        if let fields = input.object, !fields.isEmpty, fields.values.allSatisfy({ $0.string != nil || $0.number != nil || $0.bool != nil }) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
+                ForEach(fields.keys.sorted(), id: \.self) { key in
+                    GridRow {
+                        Text(Self.label(key)).foregroundStyle(.secondary)
+                        Text(Self.value(fields[key]!)).textSelection(.enabled).lineLimit(4)
+                    }
+                }
+            }
+            .font(.callout)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.background.opacity(0.35), in: .rect(cornerRadius: Radius.inset))
+        } else {
+            OutputBlock(text: input.prettyPrinted(), isError: false, maxLines: 30)
+        }
+    }
+
+    /// "durationMinutes" → "Duration minutes", "file_path" → "File path".
+    static func label(_ key: String) -> String {
+        var words = ""
+        for c in key { if c.isUppercase { words.append(" ") }; words.append(c == "_" ? " " : c) }
+        let lower = words.lowercased().trimmingCharacters(in: .whitespaces)
+        return lower.prefix(1).uppercased() + lower.dropFirst()
+    }
+
+    static func value(_ v: JSONValue) -> String {
+        if let s = v.string { return s.hasPrefix("/") ? (s as NSString).abbreviatingWithTildeInPath : s }
+        if let b = v.bool { return b ? "Yes" : "No" }
+        if let n = v.number { return n == n.rounded() ? String(Int(n)) : String(n) }
+        return ""
     }
 }
 

@@ -123,6 +123,92 @@ enum ToolPresentation {
         }
     }
 
+    /// What a Mac tool would do, as a request ("Add an event").
+    static let agentxRequest: [String: String] = [
+        "calendar_create_event": "Add an event", "reminders_create": "Add a reminder", "reminders_complete": "Complete a reminder",
+        "files_move": "Move", "files_trash": "Move to the Trash", "apps_open": "Open", "apps_quit": "Quit",
+        "shortcuts_run": "Run the Shortcut", "system_appearance": "Change the appearance", "system_volume": "Set the volume",
+        "clipboard_read": "Read the clipboard", "clipboard_write": "Copy to the clipboard", "mail_draft": "Draft an email",
+        "mail_send": "Send an email", "notes_create": "Create a note", "messages_send": "Send a message", "memory_save": "Remember",
+        "memory_forget": "Forget", "ui_type": "Type", "ui_click": "Click", "screen_look": "Look at your screen", "screen_point": "Point at",
+    ]
+
+    /// A tool call Claude is asking to make, in plain words: a title ("Open “Report.docx”")
+    /// and where or what it's about ("in Downloads").
+    static func request(name: String, input: JSONValue, cwd: String?) -> (title: String, detail: String?) {
+        func s(_ key: String) -> String? { input[key]?.string.flatMap { $0.isEmpty ? nil : $0 } }
+        func file(_ path: String) -> (name: String, folder: String) {
+            let full = path.hasPrefix("file://") ? (URL(string: path)?.path ?? path) : (path as NSString).expandingTildeInPath
+            let folder = (full as NSString).deletingLastPathComponent
+            let shown = cwd.map { folder == $0 ? "this project" : folder.hasPrefix($0 + "/") ? String(folder.dropFirst($0.count + 1)) : nil } ?? nil
+            return ((full as NSString).lastPathComponent, shown ?? Self.folderName(folder))
+        }
+        if name.hasPrefix("mcp__agentx__") {
+            let tool = String(name.dropFirst("mcp__agentx__".count))
+            let verb = agentxRequest[tool] ?? tool.replacingOccurrences(of: "_", with: " ").capitalized
+            switch tool {
+            case "apps_open":
+                guard let target = s("target") else { return (verb, nil) }
+                if let url = URL(string: target), let scheme = url.scheme?.lowercased(), scheme != "file", target.contains(":") {
+                    return ("Open \(url.host() ?? target)", target)
+                }
+                if target.hasPrefix("/") || target.hasPrefix("~") || target.hasPrefix("file://") {
+                    let f = file(target)
+                    return ("Open “\(f.name)”", "in \(f.folder)")
+                }
+                return ("Open \(target)", nil)
+            case "files_trash":
+                let f = s("path").map(file)
+                return (f.map { "Move “\($0.name)” to the Trash" } ?? verb, f.map { "in \($0.folder)" })
+            case "files_move":
+                let from = s("from").map(file), to = s("to").map { ($0 as NSString).abbreviatingWithTildeInPath }
+                return (from.map { "Move “\($0.name)”" } ?? verb, to.map { "to \($0)" })
+            case "apps_quit": return ("Quit \(s("name") ?? "an app")", nil)
+            case "shortcuts_run": return ("Run the Shortcut “\(s("name") ?? "")”", nil)
+            default:
+                let detail = agentxDetail(tool, input)
+                return (verb, detail.isEmpty ? nil : detail)
+            }
+        }
+        switch name {
+        case "Bash": return ("Run a command", s("description"))
+        case "Edit", "MultiEdit", "NotebookEdit":
+            guard let path = s("file_path") ?? s("notebook_path") else { return ("Edit a file", nil) }
+            let f = file(path)
+            return ("Edit “\(f.name)”", "in \(f.folder)")
+        case "Write":
+            guard let path = s("file_path") else { return ("Write a file", nil) }
+            let f = file(path)
+            return ("Write “\(f.name)”", "in \(f.folder)")
+        case "Read":
+            guard let path = s("file_path") else { return ("Read a file", nil) }
+            let f = file(path)
+            return ("Read “\(f.name)”", "in \(f.folder)")
+        case "WebFetch": return ("Open a web page", s("url").flatMap { URL(string: $0)?.host() } ?? s("url"))
+        case "WebSearch": return ("Search the web", s("query"))
+        case "Grep", "Glob": return ("Search your files", summary(name: name, input: input, cwd: cwd))
+        default:
+            if name.hasPrefix("mcp__") {
+                let parts = name.dropFirst(5).split(separator: "__", maxSplits: 1).map(String.init)
+                if parts.count == 2 {
+                    let server = parts[0].replacingOccurrences(of: "_", with: " ").capitalized
+                    let action = parts[1].replacingOccurrences(of: "_", with: " ")
+                    let detail = summary(name: name, input: input, cwd: cwd)
+                    return ("\(action.prefix(1).uppercased() + action.dropFirst()) in \(server)", detail.isEmpty ? nil : detail)
+                }
+            }
+            let detail = summary(name: name, input: input, cwd: cwd)
+            return (displayName(name), detail.isEmpty ? nil : detail)
+        }
+    }
+
+    /// "~/Downloads" → "Downloads", "~/Projects/AgentX" → "AgentX", "/" → "/".
+    static func folderName(_ folder: String) -> String {
+        let shown = (folder as NSString).abbreviatingWithTildeInPath
+        if shown == "~" { return "your home folder" }
+        return (shown as NSString).lastPathComponent.isEmpty ? shown : (shown as NSString).lastPathComponent
+    }
+
     /// One-line description of what the call does.
     static func summary(name: String, input: JSONValue, cwd: String?) -> String {
         func path(_ key: String) -> String? {

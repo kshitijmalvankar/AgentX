@@ -435,3 +435,21 @@ struct AddingTests {
         #expect(LauncherController.spokenReply("what's on my calendar today") == nil)
     }
 }
+
+@Suite("Approval cards in plain words")
+struct ApprovalWordsTests {
+    @Test func requestsReadAsSentences() {
+        let open = ToolPresentation.request(name: "mcp__agentx__apps_open",
+                                            input: ["target": "/Users/alex/Downloads/Response to Reviewers.docx"], cwd: nil)
+        #expect(open.title == "Open “Response to Reviewers.docx”" && open.detail == "in Downloads")
+        #expect(ToolPresentation.request(name: "mcp__agentx__apps_open", input: ["target": "https://www.youtube.com/watch"], cwd: nil).title == "Open www.youtube.com")
+        #expect(ToolPresentation.request(name: "mcp__agentx__apps_open", input: ["target": "Safari"], cwd: nil).title == "Open Safari")
+        let trash = ToolPresentation.request(name: "mcp__agentx__files_trash", input: ["path": "/Users/alex/Desktop/old.pdf"], cwd: nil)
+        #expect(trash.title == "Move “old.pdf” to the Trash" && trash.detail == "in Desktop")
+        let edit = ToolPresentation.request(name: "Edit", input: ["file_path": "/p/App/Sources/A.swift"], cwd: "/p/App")
+        #expect(edit.title == "Edit “A.swift”" && edit.detail == "in Sources")
+        #expect(ToolPresentation.request(name: "Bash", input: ["command": "ls", "description": "List files"], cwd: nil).title == "Run a command")
+        #expect(ToolPresentation.request(name: "mcp__gmail__send_message", input: ["to": "a@b.c"], cwd: nil).title == "Send message in Gmail")
+        #expect(InputFields.label("durationMinutes") == "Duration minutes" && InputFields.label("file_path") == "File path")
+    }
+}
