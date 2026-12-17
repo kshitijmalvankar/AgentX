@@ -35,10 +35,14 @@ actor LibraryIndexer {
     private(set) var isRunning = false
     private var stopped = false
     private let report: Report
+    /// Whether to wait for now (Low Power Mode, a hot Mac); tests read regardless.
+    private let pauses: @Sendable () -> Bool
 
-    init(index: LibraryIndex, settings: Settings, report: @escaping Report) {
+    init(index: LibraryIndex, settings: Settings, pauses: @escaping @Sendable () -> Bool = { LibraryIndexer.shouldPause },
+         report: @escaping Report) {
         self.index = index
         self.settings = settings
+        self.pauses = pauses
         self.report = report
     }
 
@@ -205,7 +209,7 @@ actor LibraryIndexer {
     /// Wait while the Mac is in Low Power Mode or running hot.
     private func waitForGoodConditions() async {
         var told = false
-        while !stopped, Self.shouldPause {
+        while !stopped, pauses() {
             if !told { report(.paused, nil); told = true }
             try? await Task.sleep(for: .seconds(60))
         }

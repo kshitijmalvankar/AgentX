@@ -347,7 +347,8 @@ struct LibrarySourceTests {
         try Data([0, 1, 2]).write(to: docs.appendingPathComponent("photo.heic"))
 
         let index = try LibraryIndex(url: root.appendingPathComponent("index/index.sqlite"))
-        let indexer = LibraryIndexer(index: index, settings: .init(folders: [docs.path], notes: false, conversations: false)) { _, _ in }
+        // Low Power Mode (a Mac on battery) would pause it: read regardless.
+        let indexer = LibraryIndexer(index: index, settings: .init(folders: [docs.path], notes: false, conversations: false), pauses: { false }) { _, _ in }
         await indexer.enqueue(.folders)
         try await waitUntilIdle(indexer)
         #expect(try await index.counts().sources[.file] == 2)
