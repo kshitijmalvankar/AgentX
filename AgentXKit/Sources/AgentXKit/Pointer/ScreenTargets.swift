@@ -94,7 +94,7 @@ enum ScreenTargets {
             // Scrolled out of view (earlier messages, the rest of a long page): nothing in it is on screen.
             if let f = node.frame, f.width > 0, f.height > 0, let bounds, !bounds.intersects(f) { continue }
             if actionable.contains(node.role), !skipped.contains(node.role), !titleBar.contains(node.subrole ?? ""),
-               let label = label(of: node, element: element), label.count <= 60,
+               let label = label(of: node, element: element), label.count <= (isTab(node.role) ? 100 : 60),
                let f = node.frame, f.width > 1, f.height > 1,
                labels.insert(label.lowercased()).inserted {
                 out.append(Match(label: label, role: node.role, frame: f))
@@ -154,6 +154,18 @@ enum ScreenTargets {
         return FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
     }
 
+    /// A browser tab (Chrome and Safari tabs are radio buttons to Accessibility).
+    static func isTab(_ role: String) -> Bool { role == "AXRadioButton" || role == "AXTab" || role == "AXTabButton" }
+
+    /// A tab's page title without what the browser adds about the tab's state ("… - YouTube
+    /// - Inactive tab - 330 MB freed up" → "… - YouTube"), which made long names too long to list.
+    static func tabTitle(_ name: String) -> String {
+        let states = #"\s+-\s+(Inactive tab|Memory usage|Audio playing|Audio muted|Network error|Crashed|Pinned|Recording|Camera in use|Microphone in use|Sharing your screen|Sharing screen|Picture in picture|Bluetooth device connected|Connected to)\b.*$"#
+        guard let cut = name.range(of: states, options: [.regularExpression, .caseInsensitive]) else { return name }
+        let title = String(name[..<cut.lowerBound]).trimmingCharacters(in: .whitespaces)
+        return title.isEmpty ? name : title
+    }
+
     /// What a walk needs to know about an element.
     struct Node {
         var role: String
@@ -193,7 +205,9 @@ enum ScreenTargets {
     static func label(of node: Node, element: AXUIElement) -> String? {
         let typed = ["AXSecureTextField", "AXTextField", "AXTextArea"].contains(node.role)
         for text in [node.title, node.description] {
-            if let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty, trimmed.count <= 120 { return trimmed }
+            if let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty, trimmed.count <= 120 {
+                return isTab(node.role) ? tabTitle(trimmed) : trimmed
+            }
         }
         if let text: String = value(element, typed ? "AXPlaceholderValue" : kAXValueAttribute) {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -280,7 +294,7 @@ enum ScreenTargets {
         for key in keys {
             if let text: String = value(element, key) {
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty, trimmed.count <= 120 { return trimmed }
+                if !trimmed.isEmpty, trimmed.count <= 120 { return isTab(role) ? tabTitle(trimmed) : trimmed }
             }
         }
         return nil
