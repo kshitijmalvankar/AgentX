@@ -118,8 +118,39 @@ public final class AppModel {
 
     /// Bring up the main window (from the launcher or menu bar).
     public func showMainWindow() {
+        restoreDockIcon()
         openMainWindow?()
         NSApp.activate()
+    }
+
+    // MARK: Running in the background
+
+    /// Quit once no long task is working (chosen when quitting).
+    public var quitWhenTasksDone = false
+    /// The quit was already decided: don't ask again.
+    @ObservationIgnored var quitConfirmed = false
+
+    /// Close the windows and hide the Dock icon; AgentX keeps working from the menu bar.
+    func runInBackground() {
+        for window in NSApp.windows where window.isVisible && window.canBecomeMain { window.close() }
+        NSApp.setActivationPolicy(.accessory)
+        NotificationManager.shared.postNotice(
+            title: quitWhenTasksDone ? "AgentX quits when the task is done" : "AgentX keeps working",
+            body: "It's in the menu bar while Claude works. Open it from there to see how it's going.")
+    }
+
+    /// Show the Dock icon again (and AgentX Dev's badge).
+    func restoreDockIcon() {
+        guard NSApp.activationPolicy() != .regular else { return }
+        NSApp.setActivationPolicy(.regular)
+        if AppChannel.current.isDev { NSApp.dockTile.badgeLabel = "DEV" }
+    }
+
+    /// After "Quit When It's Done": quit once nothing is working any more.
+    private func quitIfTasksDone() {
+        guard quitWhenTasksDone, tasks.active.isEmpty, !quitConfirmed else { return }
+        quitConfirmed = true
+        Task { @MainActor in NSApp.terminate(nil) }
     }
 
     /// Tests pass their own activity log, phone link and automations (temporary files, no Keychain).
@@ -196,7 +227,10 @@ public final class AppModel {
         }
         taskRunner.engineReady = { [weak self] in self?.client.status == .ready }
         taskRunner.restartEngine = { [weak self] in await self?.restartEngine() }
-        tasks.onChange = { [weak self] in self?.widgetWriter?.setNeedsWrite() }
+        tasks.onChange = { [weak self] in
+            self?.widgetWriter?.setNeedsWrite()
+            self?.quitIfTasksDone()
+        }
         sessions.titleOverride = { LocalTitles.shared[$0] }
         sessions.beforeStart = { [weak self] in await self?.securityReady?.value }
         automations.onRunUpdate = { [weak self] run in

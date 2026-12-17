@@ -82,7 +82,37 @@ public final class AgentXAppDelegate: NSObject, NSApplicationDelegate {
     /// Keep running in the menu bar after the window closes.
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// While a long task works, ⌘Q asks whether to keep it going in the background.
+    /// Logging out, restarting, shutting down and the installer quit without asking;
+    /// tasks carry on the next time AgentX opens.
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let model = AppModel.shared
+        let running = model.tasks.active.count
+        guard running > 0, !model.quitConfirmed, QuitKind.current == .user else { return .terminateNow }
+        switch QuitPrompt.ask(tasks: running) {
+        case .background:
+            model.runInBackground()
+            return .terminateCancel
+        case .whenDone:
+            model.quitWhenTasksDone = true
+            model.runInBackground()
+            return .terminateCancel
+        case .quit:
+            return .terminateNow
+        case .cancel:
+            return .terminateCancel
+        }
+    }
+
+    /// Opening AgentX again (Finder, Spotlight) while it runs in the background shows the window.
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { AppModel.shared.showMainWindow() }
+        return true
+    }
+
     public func applicationWillTerminate(_ notification: Notification) {
+        // Tasks that were working carry on next time.
+        AppModel.shared.taskRunner.pauseForQuit()
         AppModel.shared.terminals.stopAll()
         AppModel.shared.client.stop()
     }
@@ -92,6 +122,13 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        @Bindable var model = model
+        content
+            // The window is back after running in the background: so is the Dock icon.
+            .onAppear { model.restoreDockIcon() }
+    }
+
+    @ViewBuilder private var content: some View {
         @Bindable var model = model
         NavigationSplitView {
             Sidebar()

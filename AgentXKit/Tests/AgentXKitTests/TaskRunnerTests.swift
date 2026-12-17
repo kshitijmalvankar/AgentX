@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import AgentXKit
@@ -231,5 +232,25 @@ struct TaskRunnerTests {
         // Only one task per conversation at a time.
         await h.runner.makeTask(of: c, goal: "Something else", limits: .init())
         #expect(h.store.tasks.count == 1)
+    }
+}
+
+@Suite("Quitting while a task works")
+struct QuitKindTests {
+    @Test func youQuittingAsks() {
+        #expect(QuitKind.from(hasEvent: false, reason: nil, senderPID: nil, sender: nil) == .user, "⌘Q and the menu bar's Quit")
+        #expect(QuitKind.from(hasEvent: true, reason: nil, senderPID: 300, sender: "com.apple.dock") == .user, "the Dock's Quit")
+        #expect(QuitKind.from(hasEvent: true, reason: nil, senderPID: getpid(), sender: nil) == .user, "AgentX itself")
+    }
+
+    @Test func logoutRestartAndShutdownDontAsk() {
+        for reason in [kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAERestart, kAEShowShutdownDialog, kAEShutDown] {
+            #expect(QuitKind.from(hasEvent: true, reason: OSType(reason), senderPID: 400, sender: "com.apple.loginwindow") == .system)
+        }
+    }
+
+    @Test func anotherProgramQuittingDoesntWait() {
+        #expect(QuitKind.from(hasEvent: true, reason: nil, senderPID: 500, sender: nil) == .script, "osascript, the installer")
+        #expect(QuitKind.from(hasEvent: true, reason: nil, senderPID: 501, sender: "com.example.updater") == .script)
     }
 }

@@ -91,6 +91,17 @@ struct MenuBarContent: View {
             }
 
             let tasks = model.tasks.shown()
+            if model.quitWhenTasksDone {
+                HStack {
+                    Label("Quits when the tasks are done", systemImage: "power")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Don't Quit") { model.quitWhenTasksDone = false }
+                        .secondaryButton()
+                        .controlSize(.small)
+                }
+            }
             if !tasks.isEmpty {
                 Text("Long tasks").font(.subheadline.bold())
                 ForEach(tasks) { task in
@@ -164,6 +175,7 @@ struct MenuBarContent: View {
     }
 
     private func openMain() {
+        model.restoreDockIcon()
         openWindow(id: "main")
         NSApp.activate()
     }
