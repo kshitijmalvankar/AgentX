@@ -303,6 +303,10 @@ struct FileQueryTests {
         #expect(LocalCommands.fileQuery("summarize the latest pdf") == nil, "doing something with a file")
         #expect(LocalCommands.fileQuery("what's the capital of France") == nil)
         #expect(LocalCommands.fileQuery("open safari") == nil)
+        // How to do something in the app in front: pointing, not a file search (it opened the newest file).
+        #expect(LocalCommands.fileQuery("how do I open new file") == nil)
+        #expect(LocalCommands.fileQuery("how do I save this document as a pdf") == nil)
+        #expect(LocalCommands.fileQuery("how do I find the pdf I downloaded yesterday")?.fileKind == "pdf", "how to find one is a search")
     }
 }
 

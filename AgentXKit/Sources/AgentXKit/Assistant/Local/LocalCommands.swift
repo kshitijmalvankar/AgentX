@@ -356,6 +356,8 @@ final class LocalCommands {
         let t = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         // Doing something with a file ("summarize the pdf") isn't finding one.
         if t.range(of: #"^(summari[sz]e|explain|read|translate|what does|what's in|open the|email|send|attach)\b"#, options: .regularExpression) != nil { return nil }
+        // "how do I open a new file" is about the app in front, not a search, unless it's how to find one.
+        if ShowHow.isHowTo(t), t.range(of: #"\b(find|locate|search for|look for)\b"#, options: .regularExpression) == nil { return nil }
         let kinds: [(String, String)] = [
             (#"\bscreen ?shots?\b"#, "screenshot"), (#"\bpdfs?\b"#, "pdf"),
             (#"\b(photos?|images?|pictures?|pics|jpe?gs?|pngs?)\b"#, "image"), (#"\b(videos?|movies?|recordings?)\b"#, "video"),
