@@ -151,6 +151,13 @@ public struct RateLimitInfo: Sendable, Equatable {
     public var utilization: Double?
     public var resetsAt: Date?
 
+    public init(status: String, limitType: String? = nil, utilization: Double? = nil, resetsAt: Date? = nil) {
+        self.status = status
+        self.limitType = limitType
+        self.utilization = utilization
+        self.resetsAt = resetsAt
+    }
+
     init?(_ json: JSONValue) {
         guard let status = json["status"]?.string else { return nil }
         self.status = status
