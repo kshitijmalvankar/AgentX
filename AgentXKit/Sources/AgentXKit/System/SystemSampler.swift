@@ -68,7 +68,7 @@ actor SystemSampler {
             loadAverage: loads,
             memory: readMemory(),
             memoryPressure: MemoryPressure(rawValue: Int(Self.sysctlInt32("kern.memorystatus_vm_pressure_level") ?? 1)) ?? .normal,
-            disk: readDisk(),
+            disk: disk(now: now),
             battery: readBattery(),
             networkIn: bytesIn,
             networkOut: bytesOut,
@@ -148,6 +148,18 @@ actor SystemSampler {
             return MemoryUsage(total: total, app: 0, wired: 0, compressed: 0, cached: 0, swapUsed: swapUsed)
         }
         return Self.memoryUsage(stats: stats, pageSize: UInt64(getpagesize()), total: total, swapUsed: swapUsed)
+    }
+
+    /// Free space changes slowly, and reading it makes macOS recount purgeable space
+    /// (most of a sample's cost), so it's read once a minute.
+    private var diskReading: (date: Date, value: DiskUsage)?
+    static let diskInterval: TimeInterval = 60
+
+    private func disk(now: Date) -> DiskUsage {
+        if let last = diskReading, now.timeIntervalSince(last.date) < Self.diskInterval { return last.value }
+        let value = readDisk()
+        diskReading = (now, value)
+        return value
     }
 
     private func readDisk() -> DiskUsage {

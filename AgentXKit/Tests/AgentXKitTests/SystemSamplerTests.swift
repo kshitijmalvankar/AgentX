@@ -107,6 +107,7 @@ struct SystemReportTests {
 
     @MainActor @Test func monitorSamplesOnlyWhileWatched() async throws {
         let monitor = SystemMonitor()
+        monitor.isOnScreen = { true }
         #expect(monitor.latest == nil)
         monitor.beginWatching()
         for _ in 0..<40 where monitor.latest == nil { try await Task.sleep(for: .milliseconds(100)) }
@@ -114,5 +115,18 @@ struct SystemReportTests {
         #expect(!monitor.history.isEmpty)
         monitor.endWatching()
         #expect(monitor.history.isEmpty)
+    }
+
+    @MainActor @Test func monitorDoesntSampleWhileNothingIsOnScreen() async throws {
+        let monitor = SystemMonitor()
+        var onScreen = false
+        monitor.isOnScreen = { onScreen }
+        monitor.beginWatching()
+        try await Task.sleep(for: .milliseconds(2500))
+        #expect(monitor.latest == nil, "covered or minimized: no samples")
+        onScreen = true
+        for _ in 0..<50 where monitor.latest == nil { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(monitor.latest != nil, "back on screen: sampling again")
+        monitor.endWatching()
     }
 }

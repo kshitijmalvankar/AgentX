@@ -2,8 +2,8 @@ import AppKit
 import Observation
 
 /// Samples the Mac's vitals every 2 seconds, but only while something is
-/// showing them (System section, dashboard card, menu bar), so AgentX costs
-/// nothing in the background.
+/// showing them (System section, dashboard card, menu bar) and an AgentX window
+/// is actually on screen, so AgentX costs nothing in the background.
 @MainActor
 @Observable
 public final class SystemMonitor {
@@ -19,6 +19,8 @@ public final class SystemMonitor {
     @ObservationIgnored private var viewers = 0
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var appInfo: [Int32: (name: String, icon: NSImage?)] = [:]
+    /// Whether anything showing the vitals could be seen (tests replace it).
+    @ObservationIgnored var isOnScreen: @MainActor () -> Bool = { SystemMonitor.anyWindowOnScreen() }
 
     public init() {}
 
@@ -31,7 +33,22 @@ public final class SystemMonitor {
             await sampler.reset()
             _ = await sampler.sample()                    // prime the counters
             try? await Task.sleep(for: .milliseconds(700))
+            var paused = false
             while !Task.isCancelled {
+                // Covered, minimized, on another Space, or the display is asleep: don't sample.
+                guard self?.isOnScreen() ?? false else {
+                    paused = true
+                    try? await Task.sleep(for: Self.interval)
+                    continue
+                }
+                if paused {
+                    // Start the counters and the sparklines afresh rather than across the gap.
+                    paused = false
+                    self?.history.removeAll()
+                    await sampler.reset()
+                    _ = await sampler.sample()
+                    try? await Task.sleep(for: .milliseconds(700))
+                }
                 let snapshot = await sampler.sample()
                 guard let self, !Task.isCancelled else { return }
                 self.record(snapshot)
@@ -46,6 +63,11 @@ public final class SystemMonitor {
         loop?.cancel()
         loop = nil
         history.removeAll()   // a gap would make the sparklines lie
+    }
+
+    /// Whether any AgentX window (main window, menu bar dropdown) is on screen and not fully covered.
+    static func anyWindowOnScreen() -> Bool {
+        NSApp.windows.contains { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) }
     }
 
     private func record(_ snapshot: SystemSnapshot) {
