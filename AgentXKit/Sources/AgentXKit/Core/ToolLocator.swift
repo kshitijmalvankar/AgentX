@@ -167,14 +167,13 @@ public enum ToolLocator {
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
+        // The exit callback signals; waitUntilExit() can wait forever off the launching thread.
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         do { try process.run() } catch { return (nil, nil, nil) }
 
         // Don't let a slow shell config hang startup.
-        let deadline = DispatchTime.now() + 5
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global().async { process.waitUntilExit(); group.leave() }
-        if group.wait(timeout: deadline) == .timedOut { process.terminate(); return (nil, nil, nil) }
+        if exited.wait(timeout: .now() + 5) == .timedOut { process.terminate(); return (nil, nil, nil) }
 
         let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         guard let marker = text.range(of: "__AGENTX__\n") else { return (nil, nil, nil) }
