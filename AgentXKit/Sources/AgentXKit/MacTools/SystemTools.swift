@@ -87,6 +87,12 @@ enum SystemTools {
                 parameters: [.init("target", .string, "App name, path, or URL.")]) { args in
             let target = try args.string("target")
             if let url = URL(string: target), let scheme = url.scheme, !scheme.isEmpty, target.contains(":") {
+                // A web page opens in the browser you were using, not always the default one.
+                if let browser = await MainActor.run(body: { WebBrowsers.inUse(for: url) }) {
+                    let configuration = NSWorkspace.OpenConfiguration()
+                    _ = try await NSWorkspace.shared.open([url], withApplicationAt: browser.url, configuration: configuration)
+                    return "Opened \(target) in \(browser.name)."
+                }
                 let opened = await MainActor.run { NSWorkspace.shared.open(url) }
                 guard opened else { throw ToolError("Couldn't open \(target).") }
                 return "Opened \(target)."
@@ -180,4 +186,20 @@ enum SystemTools {
             return "Copied \(text.count) characters to the clipboard."
         },
     ]}
+}
+
+/// The browser you were last using, if the last app you were in (not AgentX) is one.
+enum WebBrowsers {
+    @MainActor
+    static func inUse(for url: URL) -> (url: URL, name: String)? {
+        guard let app = FrontmostTracker.shared.lastApp, !app.isTerminated, let appURL = app.bundleURL,
+              pick(url, last: appURL, browsers: NSWorkspace.shared.urlsForApplications(toOpen: url)) != nil else { return nil }
+        return (appURL, app.localizedName ?? appURL.deletingPathExtension().lastPathComponent)
+    }
+
+    /// `last` when it's a web page and `last` is among the apps that open it.
+    static func pick(_ url: URL, last: URL, browsers: [URL]) -> URL? {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return browsers.contains { $0.standardizedFileURL == last.standardizedFileURL } ? last : nil
+    }
 }
