@@ -128,6 +128,48 @@ enum ShowHow {
         return try GenerationSchema(root: choice, dependencies: [])
     }
 
+    /// The model's pick: held to the list (surest). When Apple's safety filter balks at
+    /// something in the window (an email subject, a page's title), it answers instead in
+    /// its permissive mode, which allows only free text, matched back to the list.
+    static func choose(_ prompt: String, items: [Item], canFinish: Bool) async -> String? {
+        let options = GenerationOptions(temperature: 0)
+        do {
+            return try await LanguageModelSession(instructions: instructions)
+                .respond(to: prompt, schema: try schema(items, canFinish: canFinish), includeSchemaInPrompt: false, options: options)
+                .content.value(String.self)
+        } catch where isSafetyFilter(error) {
+            let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
+            guard let reply = try? await LanguageModelSession(model: model, instructions: instructions)
+                .respond(to: prompt, options: options).content else { return nil }
+            return match(reply, items: items, canFinish: canFinish)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Apple's safety filter stopped the answer (macOS 27 says so with a new kind of error).
+    static func isSafetyFilter(_ error: any Error) -> Bool {
+        if #available(macOS 27.0, *), let error = error as? LanguageModelError, case .guardrailViolation = error { return true }
+        if case LanguageModelSession.GenerationError.guardrailViolation = error { return true }
+        return false
+    }
+
+    /// A free-text reply as one of the items: its text exactly, the longest one it
+    /// contains ("Open File › New Tab"), or the first that starts with it ("Inbox" for
+    /// "Inbox (844) - Gmail"); otherwise `nothing`.
+    static func match(_ reply: String, items: [Item], canFinish: Bool) -> String {
+        let said = NameMatch.fold(reply.trimmingCharacters(in: CharacterSet(charactersIn: " \n\"“”'.:-")))
+        guard !said.isEmpty, said != NameMatch.fold(nothing) else { return nothing }
+        if said == NameMatch.fold(finished) { return canFinish ? finished : nothing }
+        let labels = items.map { clean($0.label) }, folded = labels.map(NameMatch.fold)
+        if let i = folded.firstIndex(of: said) { return labels[i] }
+        if let i = folded.indices.filter({ folded[$0].count >= 3 && said.contains(folded[$0]) }).max(by: { folded[$0].count < folded[$1].count }) {
+            return labels[i]
+        }
+        if said.count >= 3, let i = folded.firstIndex(where: { $0.hasPrefix(said) }) { return labels[i] }
+        return nothing
+    }
+
     /// The model's pick, checked. A real item counts if it just appeared (a dialog the last
     /// click opened), or if its words (a menu command's own, not its menu's) share one with
     /// the goal or, failing that, with its related words.
@@ -172,11 +214,8 @@ enum ShowHow {
         guard !items.isEmpty else { return (.nothing, seen) }
         let appeared = before.map { seen.subtracting($0) } ?? []
         let canFinish = !done.isEmpty
-        let session = LanguageModelSession(instructions: instructions)
-        guard let schema = try? schema(items, canFinish: canFinish),
-              let pick = try? await session.respond(to: prompt(goal, app: app.localizedName ?? "the app", done: done, items: items, appeared: appeared),
-                                                    schema: schema, includeSchemaInPrompt: false,
-                                                    options: GenerationOptions(temperature: 0)).content.value(String.self)
+        guard let pick = await choose(prompt(goal, app: app.localizedName ?? "the app", done: done, items: items, appeared: appeared),
+                                      items: items, canFinish: canFinish)
         else { return (.nothing, seen) }
         let result = await step(pick, items: items, goal: goal, appeared: appeared, canFinish: canFinish) {
             await LibraryQuestion.relatedWords(for: goal)

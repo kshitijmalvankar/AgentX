@@ -101,6 +101,35 @@ struct ShowHowTests {
         #expect(throws: Never.self) { try ShowHow.schema(items, canFinish: true) }
     }
 
+    @Test func aFreeTextReplyIsMatchedToWhatsOnScreen() {
+        let items = [ShowHow.Item(label: "Inbox (845) - Gmail", frame: .zero, kind: .control, role: "AXRadioButton"),
+                     ShowHow.Item(label: "New tab", frame: .zero, kind: .control, role: "AXButton"),
+                     ShowHow.Item(label: "File › New Tab", frame: .zero, kind: .menuCommand(path: ["File", "New Tab"]))]
+        #expect(ShowHow.match("New tab", items: items, canFinish: false) == "New tab", "as listed")
+        #expect(ShowHow.match("“new tab”.", items: items, canFinish: false) == "New tab", "quotes and case don't matter")
+        #expect(ShowHow.match("Open File › New Tab", items: items, canFinish: false) == "File › New Tab", "the longest one it contains")
+        #expect(ShowHow.match("Inbox", items: items, canFinish: false) == "Inbox (845) - Gmail", "the start of a long one")
+        #expect(ShowHow.match("Done", items: items, canFinish: false) == ShowHow.nothing, "not done before a step")
+        #expect(ShowHow.match("Done", items: items, canFinish: true) == ShowHow.finished)
+        #expect(ShowHow.match("Go to YouTube", items: items, canFinish: false) == ShowHow.nothing)
+    }
+
+    @Test func tabsAreNamedByTheirPage() {
+        #expect(ScreenTargets.tabTitle("The Big Bang Theory S7:E22 - Cinejoy - Inactive tab - 330 MB freed up") == "The Big Bang Theory S7:E22 - Cinejoy")
+        #expect(ScreenTargets.tabTitle("(227) I PLAY ROCKY Movie Review - YouTube - Audio playing") == "(227) I PLAY ROCKY Movie Review - YouTube")
+        #expect(ScreenTargets.tabTitle("Inbox (844) - Gmail") == "Inbox (844) - Gmail", "nothing to take off")
+        #expect(ScreenTargets.isTab("AXRadioButton") && !ScreenTargets.isTab("AXButton"))
+    }
+
+    @Test func aSiteOpensInTheBrowserYouUse() {
+        let chrome = URL(fileURLWithPath: "/Applications/Google Chrome.app"), safari = URL(fileURLWithPath: "/Applications/Safari.app")
+        let youtube = URL(string: "https://www.youtube.com")!
+        #expect(WebBrowsers.pick(youtube, last: chrome, browsers: [safari, chrome]) == chrome)
+        #expect(WebBrowsers.pick(youtube, last: URL(fileURLWithPath: "/Applications/Microsoft Word.app"), browsers: [safari, chrome]) == nil,
+                "not a browser: the default one")
+        #expect(WebBrowsers.pick(URL(string: "mailto:a@b.c")!, last: chrome, browsers: [chrome]) == nil, "only web pages")
+    }
+
     @Test func riskyStepsAreLeftToYou() {
         func item(_ label: String, _ kind: Item.Kind = .control, role: String? = nil) -> Item { Item(label: label, frame: frame, kind: kind, role: role) }
         for label in ["Send", "Delete", "Move to Bin", "Don’t Save", "Buy Now", "Place Order", "Sign In", "Allow", "Submit", "Pay £12.00",
