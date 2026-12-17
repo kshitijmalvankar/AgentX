@@ -123,6 +123,14 @@ public final class SessionStore {
     @ObservationIgnored var onSessionStarted: ((Conversation) -> Void)?
     /// A title made on this Mac for a session, if there is one.
     @ObservationIgnored var titleOverride: (String) -> String? = { _ in nil }
+    /// Every message from a conversation's Claude Code process (long tasks follow their progress).
+    @ObservationIgnored var onMessage: ((Conversation, JSONValue) -> Void)?
+    /// Claude called task_finished: the summary, and whether it's blocked.
+    @ObservationIgnored var onTaskFinished: ((Conversation, String, Bool) -> Void)?
+    /// A conversation's process ended (closed, crashed, or the engine stopped), with the error if any.
+    @ObservationIgnored var onSessionEnded: ((Conversation, String?) -> Void)?
+    /// You stopped Claude's turn in a conversation.
+    @ObservationIgnored var onInterrupted: ((Conversation) -> Void)?
     /// Set when sessions mustn't start (e.g. the Claude Code binary failed its signature check).
     public var startBlockedReason: String?
 
@@ -226,6 +234,11 @@ public final class SessionStore {
 
     private func conversation(forHandle handle: String) -> Conversation? {
         conversations.values.first { $0.liveHandle == handle }
+    }
+
+    /// The conversation an approval came from.
+    func conversation(owning approval: ApprovalRequest) -> Conversation? {
+        conversation(forHandle: approval.handle) ?? approval.sessionId.flatMap(conversation(forSessionId:))
     }
 
     // MARK: Session list
@@ -384,6 +397,42 @@ public final class SessionStore {
     /// For tests and tools that build a conversation themselves.
     func insert(_ c: Conversation) { conversations[c.id] = c }
 
+    /// A new conversation for a long task (not started yet: the task runner sends the goal).
+    func newTaskConversation(kind: ConversationKind, cwd: String, goal: String, model: String?,
+                             mode: PermissionModeOption) -> Conversation {
+        if kind == .assistant { AssistantWorkspace.prepare() }
+        let c = Conversation(id: "new-\(UUID().uuidString)", kind: kind, sessionId: nil,
+                             cwd: kind == .assistant ? AssistantWorkspace.path : cwd, title: String(goal.prefix(80)))
+        c.model = model
+        c.permissionMode = mode
+        c.taskGoal = goal
+        c.historyLoaded = true
+        conversations[c.id] = c
+        if kind == .assistant { assistantSelectedKey = c.id } else { selectedKey = c.id }
+        return c
+    }
+
+    /// The conversation a saved task works in, opened again after AgentX restarted.
+    func conversation(forTask key: String, sessionId: String?, kind: ConversationKind, cwd: String, title: String) -> Conversation? {
+        if let c = conversations[key] { return c }
+        guard let sessionId else { return nil }
+        if let c = conversations[sessionId] ?? conversation(forSessionId: sessionId) { return c }
+        let c = Conversation(id: sessionId, kind: kind, sessionId: sessionId, cwd: cwd, title: title)
+        conversations[c.id] = c
+        return c
+    }
+
+    /// Close a conversation's Claude Code process now, so the next message starts a
+    /// fresh one (with new start options) that resumes the same session.
+    func endProcess(_ c: Conversation) async {
+        guard let handle = c.liveHandle else { return }
+        idleTimers.removeValue(forKey: c.id)?.cancel()
+        c.liveHandle = nil
+        c.liveState = nil
+        _ = try? await client.call("session.close", ["handle": .string(handle)])
+        cancelApprovals { $0.handle == handle }
+    }
+
     /// Start a new assistant conversation (Mac tools on). `taint` starts it as
     /// having read untrusted content (e.g. text carried over from claude.ai).
     @discardableResult
@@ -451,6 +500,7 @@ public final class SessionStore {
                     "permissionMode": .string(c.permissionMode.rawValue),
                     "effort": .optional(c.effort?.rawValue),
                     "ultracode": .bool(c.ultracode),
+                    "task": c.taskGoal.map { .object(["goal": .string($0)]) } ?? .null,
                 ])
                 c.liveHandle = result["handle"]?.string
                 c.liveState = .running
@@ -470,6 +520,7 @@ public final class SessionStore {
 
     public func interrupt(_ c: Conversation) async {
         guard let handle = c.liveHandle else { return }
+        onInterrupted?(c)
         do { try await client.call("session.interrupt", ["handle": .string(handle)]) } catch { c.error = error.localizedDescription }
     }
 
@@ -671,11 +722,18 @@ public final class SessionStore {
             }
             if let c = conversation(forHandle: handle) {
                 c.apply(message)
+                onMessage?(c, message)
                 if message["type"]?.string == "result" { onTurnFinished?(c, message) }
             }
 
+        case "task.finished":
+            guard let c = conversation(forHandle: handle) ?? params["sessionId"]?.string.flatMap(conversation(forSessionId:)),
+                  let summary = params["summary"]?.string else { return }
+            onTaskFinished?(c, summary, params["outcome"]?.string == "blocked")
+
         case "session.ended":
-            if let c = conversation(forHandle: handle) {
+            let ended = conversation(forHandle: handle)
+            if let c = ended {
                 c.liveHandle = nil
                 c.liveState = nil
                 c.draftText = ""
@@ -684,6 +742,7 @@ public final class SessionStore {
             }
             cancelApprovals { $0.handle == handle }
             scheduleRefresh(after: .milliseconds(500))
+            if let c = ended { onSessionEnded?(c, params["error"]?.string) }
 
         case "session.policy":
             guard let c = conversation(forHandle: handle) else { return }
@@ -697,12 +756,14 @@ public final class SessionStore {
             cancelApprovals { $0.id == id }
 
         case "core.exited":
-            for c in conversations.values where c.isLive {
+            let stopped = conversations.values.filter(\.isLive)
+            for c in stopped {
                 c.liveHandle = nil
                 c.liveState = nil
                 c.addNotice("The agent engine stopped. Send a message to resume.", isError: true)
             }
             cancelApprovals { _ in true }
+            for c in stopped { onSessionEnded?(c, "the agent engine stopped") }
 
         default:
             break

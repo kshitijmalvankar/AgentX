@@ -71,6 +71,9 @@ public final class AppModel {
     public let github = GitHubStore()
     /// Scheduled Claude tasks.
     public let automations: AutomationCenter
+    /// Long tasks: jobs Claude keeps working on until they're done.
+    public let tasks: TaskStore
+    let taskRunner: TaskRunner
     /// Starts automations when something happens (a file, a meeting, a pull request…).
     let triggers = TriggerEngine()
     /// Your Claude plan's usage (session and weekly limits).
@@ -120,12 +123,15 @@ public final class AppModel {
     }
 
     /// Tests pass their own activity log, phone link and automations (temporary files, no Keychain).
-    init(activity: ActivityLog = ActivityLog(), phone: PhoneLink = PhoneLink(), automations: AutomationCenter = AutomationCenter()) {
+    init(activity: ActivityLog = ActivityLog(), phone: PhoneLink = PhoneLink(), automations: AutomationCenter = AutomationCenter(),
+         tasks: TaskStore = TaskStore()) {
         self.activity = activity
         self.phone = phone
         self.automations = automations
+        self.tasks = tasks
         sessions = SessionStore(client: client)
         usage = UsageStore(client: client)
+        taskRunner = TaskRunner(store: tasks, sessions: sessions)
         client.notificationHandler = { [weak self] method, params in
             if method == "activity" { self?.recordActivity(params); return }
             self?.sessions.handleNotification(method, params: params)
@@ -152,14 +158,17 @@ public final class AppModel {
         sessions.onTurnFinished = { [weak self] c, result in
             self?.automations.turnFinished(c, result: result)
             self?.usage.refreshSoon()
+            self?.taskRunner.turnFinished(c, result: result)
         }
         sessions.onApprovalTimedOut = { [weak self] c in self?.automations.approvalUnanswered(c) }
         sessions.onApprovalRequested = { [weak self] request in
             NotificationManager.shared.postApproval(request)
             self?.widgetWriter?.setNeedsWrite()
+            self?.taskRunner.approvalRequested(request)
         }
         sessions.onApprovalAnswered = { [weak self] request, answer in
             guard let self else { return }
+            self.taskRunner.approvalAnswered(request)
             let origin = request.automationName ?? self.sessions.origin(forHandle: request.handle)?.title
             self.activity.record(.approval, answer.logLabel, tool: request.toolName,
                                  detail: ToolPresentation.summary(name: request.toolName, input: request.input, cwd: request.cwd),
@@ -172,9 +181,22 @@ public final class AppModel {
                                  detail: "\(SecuritySettings.displayName(ofTool: tool)) may run without asking, even after untrusted content.")
             Task { await self.sendSecuritySettings() }
         }
-        sessions.onSessionStarted = { c in
+        sessions.onSessionStarted = { [weak self] c in
             if c.kind == .assistant, c.automationRunID == nil { LocalTitles.shared.make(for: c) }
+            self?.taskRunner.sessionStarted(c)
         }
+        sessions.onMessage = { [weak self] c, message in self?.taskRunner.observe(c, message) }
+        sessions.onTaskFinished = { [weak self] c, summary, blocked in self?.taskRunner.taskFinished(c, summary: summary, blocked: blocked) }
+        sessions.onSessionEnded = { [weak self] c, error in self?.taskRunner.sessionEnded(c, error: error) }
+        sessions.onInterrupted = { [weak self] c in self?.taskRunner.interrupted(c) }
+        taskRunner.weeklyUsage = { [weak self] in self?.usage.usage?.weekly?.fraction }
+        taskRunner.notify = { title, body in NotificationManager.shared.postNotice(title: title, body: body) }
+        taskRunner.record = { [weak self] action, detail, task in
+            self?.activity.record(.task, action, detail: detail, origin: task.title, sessionId: task.sessionId)
+        }
+        taskRunner.engineReady = { [weak self] in self?.client.status == .ready }
+        taskRunner.restartEngine = { [weak self] in await self?.restartEngine() }
+        tasks.onChange = { [weak self] in self?.widgetWriter?.setNeedsWrite() }
         sessions.titleOverride = { LocalTitles.shared[$0] }
         sessions.beforeStart = { [weak self] in await self?.securityReady?.value }
         automations.onRunUpdate = { [weak self] run in
@@ -220,6 +242,8 @@ public final class AppModel {
         usage.start()
         automations.start()
         triggers.update()
+        // Long tasks that were working, waiting, or paused by quitting carry on.
+        Task { await taskRunner.resumeAll() }
         phone.attach(self)
         let writer = WidgetSnapshotWriter(model: self)
         widgetWriter = writer
@@ -281,6 +305,8 @@ public final class AppModel {
     /// The kill switch: interrupt and close every running Claude session, deny
     /// everything waiting for approval, and pause automations.
     public func stopEverything(source: String = "the menu bar") async {
+        let runningTasks = tasks.tasks.filter { !$0.isOver }.count
+        taskRunner.stopAll(reason: "you pressed Stop Everything")
         automations.isPaused = true
         automations.cancelActiveRuns(reason: "Stopped with Stop everything.")
         let pending = sessions.approvals
@@ -289,7 +315,7 @@ public final class AppModel {
         for c in live { await sessions.interrupt(c) }
         for c in live { await sessions.stop(c) }
         activity.record(.killSwitch, "stopped",
-                        detail: "Stopped \(live.count) running conversation\(live.count == 1 ? "" : "s"), denied \(pending.count) approval\(pending.count == 1 ? "" : "s") and paused automations (from \(source)).")
+                        detail: "Stopped \(live.count) running conversation\(live.count == 1 ? "" : "s") and \(runningTasks) long task\(runningTasks == 1 ? "" : "s"), denied \(pending.count) approval\(pending.count == 1 ? "" : "s") and paused automations (from \(source)).")
         NotificationManager.shared.postNotice(title: "AgentX stopped everything",
                                               body: "Automations stay paused until you turn them back on in Automations.")
     }

@@ -81,6 +81,9 @@ public final class Conversation: Identifiable {
     var extraInstructions: String?
     /// Extra Claude Code permission rules (automation runs).
     var extraAllowedTools: [String] = []
+    /// Set while the conversation works on a long task: its process starts with the
+    /// task's instructions and the task_finished tool.
+    public var taskGoal: String?
 
     public var isLoadingHistory = false
     public var historyLoaded = false

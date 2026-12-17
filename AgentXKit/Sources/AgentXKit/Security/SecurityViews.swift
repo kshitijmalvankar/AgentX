@@ -181,6 +181,7 @@ struct ActivitySettingsView: View {
                     Text("Security").tag(ActivityEntry.Kind?.some(.policy))
                     Text("Approvals").tag(ActivityEntry.Kind?.some(.approval))
                     Text("Automations").tag(ActivityEntry.Kind?.some(.automation))
+                    Text("Long tasks").tag(ActivityEntry.Kind?.some(.task))
                 }
                 .fixedSize()
                 Spacer()
@@ -247,6 +248,7 @@ private struct ActivityRow: View {
         case .automation: "clock.arrow.2.circlepath"
         case .killSwitch: "stop.circle"
         case .link: "link"
+        case .task: "checklist"
         }
     }
 

@@ -17,6 +17,8 @@ public struct ActivityEntry: Codable, Identifiable, Equatable, Sendable {
         case killSwitch
         /// A link (agentx://…) was opened or refused.
         case link
+        /// A long task started, waited, paused, stopped or finished.
+        case task
     }
 
     public var id = UUID()
