@@ -352,7 +352,7 @@ extension LauncherController {
         guard canShowHow(text), let app = howApp else { otherwise(); return }
         howTask?.cancel()
         if let preview = howPreview, preview.query == text, preview.pid == app.processIdentifier {
-            if let found = preview.found { point(found) } else { otherwise() }
+            if let found = preview.found { guide(text, from: found, in: app) } else { otherwise() }
             return
         }
         local = .thinking(text)
@@ -360,7 +360,7 @@ extension LauncherController {
             let found = await ShowHow.find(text, in: app)
             guard local == .thinking(text) else { return }   // you typed something else meanwhile
             local = nil
-            if let found { point(found) } else { otherwise() }
+            if let found { guide(text, from: found, in: app) } else { otherwise() }
         }
     }
 
@@ -378,8 +378,8 @@ extension LauncherController {
         return AXReader.isTrusted || ScreenGrabber.hasPermission
     }
 
-    /// While you type a "how do I…" question: find what to click, so the answer row can
-    /// name it and Return points at once.
+    /// While you type a "how do I…" question: find the first thing to click, so the answer
+    /// row can name it and Return starts guiding at once.
     func lookUpOnScreen(_ text: String) {
         howTask?.cancel()
         guard canShowHow(text), let app = howApp, howPreview?.query != text else { return }
@@ -395,11 +395,12 @@ extension LauncherController {
         }
     }
 
-    /// Point at it and get out of the way. It never clicks.
-    private func point(_ found: ShowHow.Found) {
+    /// Get out of the way and guide you there, step by step (Guide.swift): it points, and
+    /// does the steps only if you ask it to.
+    private func guide(_ goal: String, from found: ShowHow.Found, in app: NSRunningApplication) {
         local = nil
         hide()
-        PointerOverlay.shared.point(at: found.item.frame, label: found.note)
+        Guide.shared.start(goal, in: app, first: found)
     }
 
     // MARK: The Library

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import AgentXKit
 
@@ -41,20 +41,20 @@ struct ShowHowTests {
 
     @Test func theListKeepsControlsFirstAndEachLabelOnce() {
         let items = ShowHow.merge(controls: [Item(label: "New Chat", frame: frame, kind: .control)],
-                                  menus: [Item(label: "File › New Chat", frame: frame, kind: .menuCommand(menu: "File", command: "New Chat"))],
+                                  menus: [Item(label: "File › New Chat", frame: frame, kind: .menuCommand(path: ["File", "New Chat"]))],
                                   words: [Item(label: "new chat", frame: frame, kind: .words), Item(label: "Home", frame: frame, kind: .words),
                                           Item(label: "  ", frame: frame, kind: .words)])
         #expect(items.map(\.label) == ["New Chat", "File › New Chat", "Home"], "words a control already has aren't repeated")
-        #expect(ShowHow.merge(controls: (0..<200).map { Item(label: "B\($0)", frame: frame, kind: .control) }, menus: [], words: []).count == 160)
+        #expect(ShowHow.merge(controls: (0..<200).map { Item(label: "B\($0)", frame: frame, kind: .control) }, menus: [], words: []).count == 170)
     }
 
     @Test func thePromptGroupsItemsWithoutNumbers() {
         let prompt = ShowHow.prompt("how do I start a new chat", app: "Notes", items: [
             Item(label: "New\nChat", frame: frame, kind: .control),
-            Item(label: "File › New Note", frame: frame, kind: .menuCommand(menu: "File", command: "New Note")),
+            Item(label: "File › New Note", frame: frame, kind: .menuCommand(path: ["File", "New Note"])),
             Item(label: "Home", frame: frame, kind: .words),
         ])
-        #expect(prompt.contains("Question: how do I start a new chat"))
+        #expect(prompt.contains("Goal: how do I start a new chat\nApp: Notes\nDone so far: nothing yet"))
         #expect(prompt.contains("Buttons and fields in the window:\n- New Chat"), "line breaks in a label are flattened")
         #expect(prompt.contains("Menu commands:\n- File › New Note"))
         #expect(prompt.contains("Words in the window:\n- Home"))
@@ -64,8 +64,8 @@ struct ShowHowTests {
     @Test func aPickMustBeOnTheListAndAboutTheQuestion() async throws {
         let items = [
             Item(label: "New Chat", frame: frame, kind: .control),
-            Item(label: "File › Open…", frame: CGRect(x: 0, y: 0, width: 30, height: 24), kind: .menuCommand(menu: "File", command: "Open…")),
-            Item(label: "File › Export as PDF…", frame: CGRect(x: 0, y: 0, width: 30, height: 24), kind: .menuCommand(menu: "File", command: "Export as PDF…")),
+            Item(label: "File › Open…", frame: CGRect(x: 0, y: 0, width: 30, height: 24), kind: .menuCommand(path: ["File", "Open…"])),
+            Item(label: "File › Export as PDF…", frame: CGRect(x: 0, y: 0, width: 30, height: 24), kind: .menuCommand(path: ["File", "Export as PDF…"])),
         ]
         let chat = try #require(await ShowHow.found("New Chat", items: items, question: "how do I start a new chat") { [] })
         #expect(chat.item.frame == frame && chat.note == "New Chat")
@@ -79,5 +79,51 @@ struct ShowHowTests {
         let renamed = [Item(label: "New Conversation", frame: frame, kind: .control)]
         #expect(await ShowHow.found("New Conversation", items: renamed, question: "how do I start a chat") { [] } == nil)
         #expect(await ShowHow.found("New Conversation", items: renamed, question: "how do I begin a chat") { ["conversation", "message"] } != nil)
+    }
+
+    @Test func laterStepsKnowWhatWasDoneAndWhatJustAppeared() async throws {
+        let items = [
+            Item(label: "Format › Font › Show Fonts", frame: frame, kind: .menuCommand(path: ["Format", "Font", "Show Fonts"])),
+            Item(label: "Save", frame: frame, kind: .control),
+            Item(label: "Cancel", frame: frame, kind: .control),
+        ]
+        let prompt = ShowHow.prompt("export this as a pdf", app: "TextEdit", done: ["File › Export as PDF…"], items: items, appeared: ["Save", "Cancel"])
+        #expect(prompt.contains("Done so far: File › Export as PDF…"))
+        #expect(prompt.contains("Just appeared:\n- Save\n- Cancel\n\nMenu commands:\n- Format › Font › Show Fonts"), "what a click opened comes first")
+        // Save shares no word with the goal, but the dialog the last click opened is where the next step is.
+        let save = await ShowHow.step("Save", items: items, goal: "export this as a pdf", appeared: ["Save", "Cancel"], canFinish: true) { [] }
+        #expect(save == .item(ShowHow.Found(item: items[1], note: "Save")))
+        #expect(await ShowHow.step("Save", items: items, goal: "export this as a pdf", appeared: [], canFinish: true) { [] } == .nothing)
+        #expect(await ShowHow.step(ShowHow.finished, items: items, goal: "export this as a pdf", canFinish: true) { [] } == .done)
+        #expect(await ShowHow.step(ShowHow.finished, items: items, goal: "export this as a pdf") { [] } == .nothing, "nothing's done before the first step")
+        #expect(ShowHow.note(for: items[0]) == "Format, then Font, then Show Fonts")
+        #expect(items[0].words == "Font Show Fonts" && items[0].leaf == "Show Fonts")
+        #expect(throws: Never.self) { try ShowHow.schema(items, canFinish: true) }
+    }
+
+    @Test func riskyStepsAreLeftToYou() {
+        func item(_ label: String, _ kind: Item.Kind = .control, role: String? = nil) -> Item { Item(label: label, frame: frame, kind: kind, role: role) }
+        for label in ["Send", "Delete", "Move to Bin", "Don’t Save", "Buy Now", "Place Order", "Sign In", "Allow", "Submit", "Pay £12.00",
+                      "Empty Trash…", "Quit TextEdit"] {
+            #expect(ScreenActions.isRisky(item(label)), "\(label)")
+        }
+        for label in ["Save", "Export as PDF…", "New Chat", "Bold", "Show Fonts", "Close", "Sender details", "Payments history page"] {
+            #expect(!ScreenActions.isRisky(item(label)), "\(label)")
+        }
+        // A menu command's own words count, not its menu's ("Edit › Delete" yes, "Share › AirDrop"… by its command).
+        #expect(ScreenActions.isRisky(item("Edit › Delete", .menuCommand(path: ["Edit", "Delete"]))))
+        #expect(!ScreenActions.isRisky(item("Delete Menu › Undo", .menuCommand(path: ["Delete Menu", "Undo"]))))
+        #expect(ScreenActions.isRisky(item("Password", role: "AXSecureTextField")), "never a password field")
+        #expect(!ScreenActions.mayAct(in: NSRunningApplication.current), "never in AgentX's own windows (approvals)")
+        #expect(ScreenActions.neverActIn.contains("com.apple.systempreferences") && ScreenActions.neverActIn.contains("com.apple.SecurityAgent"))
+    }
+
+    @MainActor @Test func theGuideSaysWhatToDo() {
+        let menu = ShowHow.Found(item: Item(label: "File › Export as PDF…", frame: frame, kind: .menuCommand(path: ["File", "Export as PDF…"])), note: "")
+        let button = ShowHow.Found(item: Item(label: "New Chat", frame: frame, kind: .control), note: "")
+        #expect(Guide.describe(menu, doing: false) == "Click File, then Export as PDF…")
+        #expect(Guide.describe(menu, doing: true) == "Choosing File › Export as PDF…", "no doubled ellipsis")
+        #expect(Guide.describe(button, doing: false) == "Click “New Chat”")
+        #expect(Guide.describe(button, doing: true) == "Clicking “New Chat”…")
     }
 }

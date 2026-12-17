@@ -104,35 +104,100 @@ enum ScreenTargets {
         return out
     }
 
-    /// The commands in the app's menus ("File", "New Window"), each with where its menu is in
-    /// the menu bar: a closed menu has no place on screen, so the pointer goes to the menu.
+    /// The control in the app's front window with this label at (about) this place, found by
+    /// walking the window (so it's found even with other windows on top of it).
+    static func control(_ wanted: String, at place: CGRect, pid: pid_t) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let window: AXUIElement = value(app, kAXFocusedWindowAttribute) ?? value(app, kAXMainWindowAttribute) else { return nil }
+        var queue = [(window, 0)], visited = 0
+        let deadline = Date().addingTimeInterval(1.0)
+        while !queue.isEmpty, visited < 4_000, Date() < deadline {
+            let (element, depth) = queue.removeFirst()
+            visited += 1
+            let role: String = value(element, kAXRoleAttribute) ?? ""
+            if label(of: element, role: role) == wanted, let f = frame(of: element),
+               abs(f.midX - place.midX) < 8, abs(f.midY - place.midY) < 8 {
+                return element
+            }
+            if depth < 30, role != "AXMenu", let children: [AXUIElement] = value(element, kAXChildrenAttribute) {
+                queue += children.map { ($0, depth + 1) }
+            }
+        }
+        return nil
+    }
+
+    /// The commands in the app's menus, as paths ("File", "Export as PDF…"; one level of
+    /// submenus: "Format", "Font", "Show Fonts"), each with where its menu is in the menu
+    /// bar: a closed menu has no place on screen, so the pointer starts at the menu.
     /// Not the Apple menu. Greyed-out commands too: an app in the background often shows
     /// them greyed out until its menu opens.
-    static func menuCommands(pid: pid_t, perMenu: Int = 25, limit: Int = 120) -> [(menu: String, command: String, frame: CGRect)] {
+    static func menuCommands(pid: pid_t, perMenu: Int = 30, limit: Int = 150) -> [(path: [String], frame: CGRect)] {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
         guard let bar: AXUIElement = value(app, kAXMenuBarAttribute),
               let menus: [AXUIElement] = value(bar, kAXChildrenAttribute) else { return [] }
-        var out: [(menu: String, command: String, frame: CGRect)] = []
-        let deadline = Date().addingTimeInterval(0.8)
+        var out: [(path: [String], frame: CGRect)] = []
+        let deadline = Date().addingTimeInterval(1.0)
         for item in menus.dropFirst() {
-            guard let title: String = value(item, kAXTitleAttribute), !title.isEmpty, let place = frame(of: item),
-                  let menu = (value(item, kAXChildrenAttribute) as [AXUIElement]?)?.first,
-                  let commands: [AXUIElement] = value(menu, kAXChildrenAttribute) else { continue }
+            guard let title: String = value(item, kAXTitleAttribute), !title.isEmpty, let place = frame(of: item) else { continue }
             var taken = 0
-            for command in commands {
+            for (command, name) in menuItems(of: item) {
                 guard out.count < limit, Date() < deadline else { return out }
-                guard taken < perMenu, let name: String = value(command, kAXTitleAttribute),
-                      !name.trimmingCharacters(in: .whitespaces).isEmpty, !name.hasPrefix("<<") else { continue }
-                out.append((title, name, place))
-                taken += 1
+                guard taken < perMenu else { break }
+                // A submenu: its commands instead of its name.
+                let inner = menuItems(of: command).prefix(12)
+                if inner.isEmpty {
+                    out.append(([title, name], place)); taken += 1
+                } else {
+                    for (_, sub) in inner where taken < perMenu { out.append(([title, name, sub], place)); taken += 1 }
+                }
             }
         }
         return out
     }
 
+    /// The titled items of a menu bar item's (or a submenu item's) menu.
+    private static func menuItems(of element: AXUIElement) -> [(AXUIElement, String)] {
+        guard let menu = (value(element, kAXChildrenAttribute) as [AXUIElement]?)?.first,
+              (value(menu, kAXRoleAttribute) as String?) == "AXMenu",
+              let items: [AXUIElement] = value(menu, kAXChildrenAttribute) else { return [] }
+        return items.compactMap { item in
+            guard let name: String = value(item, kAXTitleAttribute), !name.trimmingCharacters(in: .whitespaces).isEmpty,
+                  !name.hasPrefix("<<") else { return nil }
+            return (item, name)
+        }
+    }
+
+    /// The elements along a menu path: the menu bar item, then each command in it.
+    /// Fewer than the path when a title isn't there.
+    static func menuPath(_ path: [String], pid: pid_t) -> [AXUIElement] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let bar: AXUIElement = value(app, kAXMenuBarAttribute),
+              let menus: [AXUIElement] = value(bar, kAXChildrenAttribute), let first = path.first,
+              let top = menus.dropFirst().first(where: { (value($0, kAXTitleAttribute) as String?) == first }) else { return [] }
+        var out = [top]
+        for name in path.dropFirst() {
+            guard let next = menuItems(of: out[out.count - 1]).first(where: { $0.1 == name })?.0 else { break }
+            out.append(next)
+        }
+        return out
+    }
+
+    /// Where each step of a menu path is on screen while its menu is open: the menu bar
+    /// item always, then each command whose menu is showing (nil once one isn't).
+    static func openMenuFrames(_ path: [String], pid: pid_t) -> [CGRect] {
+        var out: [CGRect] = []
+        for element in menuPath(path, pid: pid) {
+            guard let f = frame(of: element), f.width > 1, f.height > 1, f.minX > -10_000 else { break }
+            out.append(f)
+        }
+        return out
+    }
+
     /// The text that names an element. Never a secure field's value.
-    private static func label(of element: AXUIElement, role: String) -> String? {
+    static func label(of element: AXUIElement, role: String) -> String? {
         let keys = role == "AXSecureTextField" || role == "AXTextField" || role == "AXTextArea"
             ? [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue", kAXHelpAttribute]
             : [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXHelpAttribute]
@@ -145,7 +210,7 @@ enum ScreenTargets {
         return nil
     }
 
-    private static func frame(of element: AXUIElement) -> CGRect? {
+    static func frame(of element: AXUIElement) -> CGRect? {
         guard let position: AXValue = value(element, kAXPositionAttribute),
               let size: AXValue = value(element, kAXSizeAttribute) else { return nil }
         var point = CGPoint.zero, extent = CGSize.zero
@@ -153,7 +218,7 @@ enum ScreenTargets {
         return CGRect(origin: point, size: extent)
     }
 
-    private static func value<T>(_ element: AXUIElement, _ attribute: String) -> T? {
+    static func value<T>(_ element: AXUIElement, _ attribute: String) -> T? {
         var raw: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &raw) == .success, let raw else { return nil }
         if T.self == AXUIElement.self, CFGetTypeID(raw) == AXUIElementGetTypeID() { return (raw as! AXUIElement) as? T }

@@ -14,7 +14,8 @@ final class PointerOverlay {
 
     /// Point at `rect`, given in global coordinates with the origin at the
     /// top-left of the main screen (what Accessibility and ScreenCaptureKit use).
-    func point(at rect: CGRect, label: String?) {
+    /// It goes away after a few seconds, or with `hold` stays until `hide()` (the guide).
+    func point(at rect: CGRect, label: String?, hold: Bool = false) {
         let target = Self.cocoaRect(fromTopLeft: rect)
         guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(target) }) ?? NSScreen.main else { return }
         let window = self.window ?? makeWindow()
@@ -30,10 +31,20 @@ final class PointerOverlay {
         state.show(from: start, to: local, label: label)
 
         hideTask?.cancel()
-        hideTask = Task { [state] in
+        guard !hold else { return }
+        hideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
-            state.hide()
+            self?.hide()
+        }
+    }
+
+    /// Fade the pointer out.
+    func hide() {
+        hideTask?.cancel()
+        guard let window, state.visible else { return }
+        state.hide()
+        hideTask = Task {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
             window.orderOut(nil)
