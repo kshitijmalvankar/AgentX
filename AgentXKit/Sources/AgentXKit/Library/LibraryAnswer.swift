@@ -14,6 +14,15 @@ enum LibraryGate {
         return t.range(of: #"^(write|draft|help|translate|rewrite|make|create)\b"#, options: .regularExpression) == nil
     }
 
+    /// The passages that name the app (any word of its name but the maker's: "Word" for
+    /// Microsoft Word, "AgentX" for AgentX Dev), in their title, place or text.
+    static func about(_ appName: String, _ hits: [LibraryHit]) -> [LibraryHit] {
+        let generic: Set<String> = ["microsoft", "google", "apple", "adobe", "dev", "beta", "app", "the", "for", "desktop", "mac", "macos"]
+        let names = Set(LibraryText.words(appName).filter { $0.count >= 3 && !generic.contains($0) })
+        guard !names.isEmpty else { return [] }
+        return hits.filter { hit in !names.isDisjoint(with: LibraryText.words([hit.title, hit.detail ?? "", hit.text].joined(separator: " "))) }
+    }
+
     /// Whether one of the top passages is a real match: most of the question's
     /// own words, or one of them along with a few of its related words.
     static func isStrong(_ hits: [LibraryHit], question: String, related: [String]) -> Bool {

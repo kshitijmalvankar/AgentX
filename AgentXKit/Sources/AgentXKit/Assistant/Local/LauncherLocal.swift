@@ -347,7 +347,9 @@ extension LauncherController {
     /// otherwise answer it from the window, from the Library, or with Claude.
     func ask(_ text: String, aboutScreen: Bool = false) {
         let otherwise = { [self] in
-            if aboutScreen { answerAboutScreen(text) } else if canAskLibrary(text) { answerFromLibrary(text) } else { submit(text) }
+            if aboutScreen { answerAboutScreen(text) }
+            else if canAskLibrary(text) { answerFromLibrary(text, about: canShowHow(text) ? howApp : nil) }
+            else { submit(text) }
         }
         guard canShowHow(text), let app = howApp else { otherwise(); return }
         howTask?.cancel()
@@ -434,11 +436,15 @@ extension LauncherController {
     }
 
     /// Answer from your Library on this Mac, with its sources; when it has no clear
-    /// answer, the question goes to Claude as usual.
-    func answerFromLibrary(_ question: String) {
+    /// answer, the question goes to Claude as usual. "How do I…" in an app (with nothing to
+    /// click for it on screen) is answered only from your files and notes about that app:
+    /// a past conversation about building something isn't a guide to the app in front.
+    func answerFromLibrary(_ question: String, about app: NSRunningApplication? = nil) {
         local = .thinking(question)
         Task {
-            let hits = await LibraryStore.shared.search(question, limit: LibraryAnswer.passages, related: true)
+            var hits = await LibraryStore.shared.search(question, kinds: app == nil ? Set(LibraryKind.allCases) : [.file, .note],
+                                                        limit: LibraryAnswer.passages, related: true)
+            if let name = app?.localizedName { hits = LibraryGate.about(name, hits) }
             let related = await LibraryQuestion.relatedWords(for: question)
             var result: LibraryAnswer.Result?
             if LibraryGate.isStrong(hits, question: question, related: related) {

@@ -452,6 +452,17 @@ struct LibraryAnswerTests {
         #expect(!LibraryGate.worthAsking("what is it?"), "no words to look for")
     }
 
+    @Test func howToInAnAppNeedsPassagesAboutThatApp() {
+        let q = "how do I go to chats?"
+        let claude = hit("In the Claude app, open Chats from the sidebar.", ref: "/a/claude-tips.md", title: "Claude tips", question: q)
+        let agentx = hit("Open the Chats section via agentx://chats.", ref: "/a/agentx.md", title: "AgentX notes", question: q)
+        let word = hit("Use File, then New Document.", ref: "/a/office.md", title: "Microsoft Word tips", question: "how do I open a new file")
+        #expect(LibraryGate.about("Claude", [claude, agentx]) == [claude])
+        #expect(LibraryGate.about("AgentX Dev", [claude, agentx]) == [agentx], "the Dev channel is still AgentX")
+        #expect(LibraryGate.about("Microsoft Word", [word, claude]) == [word], "the maker's name alone doesn't count")
+        #expect(LibraryGate.about("Microsoft Word", [hit("Microsoft account settings.", question: q)]).isEmpty)
+    }
+
     @Test func aStrongMatchSharesEnoughWords() {
         let q = "can I keep a cat in my flat?"
         let lease = hit("Clause 9: Tenants may keep one domestic pet with the landlord's consent.", question: q)
