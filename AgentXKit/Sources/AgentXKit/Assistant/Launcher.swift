@@ -77,7 +77,7 @@ final class LauncherController {
     @ObservationIgnored private var holdTask: Task<Void, Never>?
     @ObservationIgnored private var speakTask: Task<Void, Never>?
     /// A request from Siri, Shortcuts or Spotlight (see run(_:)): if it goes to Claude, it counts as outside text.
-    @ObservationIgnored private var outsideRequest: String?
+    @ObservationIgnored var outsideRequest: String?
 
     enum Anchor { case automatic, center, point(NSPoint) }
 

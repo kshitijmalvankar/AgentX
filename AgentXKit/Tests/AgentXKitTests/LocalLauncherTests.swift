@@ -68,7 +68,8 @@ struct LocalLauncherTests {
         let call = try #require(event.toolCall)
         #expect(call.name == "calendar_create_event")
         #expect(call.args["start"]?.string == "2026-11-19T13:00")
-        #expect(event.needsConfirmation)
+        #expect(call.args["durationMinutes"]?.int == 60, "an hour unless you said")
+        #expect(!event.needsConfirmation && event.waitsWhenUnseen, "added at once, with Undo")
 
         var reminder = LocalPlan(action: .createReminder)
         reminder.title = "Call mum"
@@ -79,7 +80,7 @@ struct LocalLauncherTests {
         volume.level = 140
         #expect(volume.toolCall?.args["level"]?.int == 100)
         #expect(!volume.needsConfirmation)
-        #expect(LocalPlan(action: .quitApp, app: "Safari").needsConfirmation)
+        #expect(LocalPlan(action: .quitApp, app: "Safari").waitsWhenUnseen)
     }
 
     @Test func theModelsChoiceMustFitTheWords() {
@@ -387,5 +388,37 @@ struct AfterAnAnswerTests {
         let rows = LauncherController.shared.buildResults("open safari new window", files: [])
         #expect(rows.first?.title == "New Safari window", "\(rows.map(\.title))")
         guard case .local? = rows.first?.action else { Issue.record("not on this Mac"); return }
+    }
+}
+
+@Suite("Adding without asking")
+struct AddingTests {
+    @Test func anEventLastsAsLongAsYouSaid() {
+        #expect(LocalDates.minutes("Add a meeting to my calendar for 2 pm to 2:30 pm today") == 30)
+        #expect(LocalDates.minutes("lunch from 12 to 1:15pm") == 75)
+        #expect(LocalDates.minutes("call 3-4pm") == 60)
+        #expect(LocalDates.minutes("standup 9:45 - 10am") == 15)
+        #expect(LocalDates.minutes("review 11 to 1") == 120, "over noon")
+        #expect(LocalDates.minutes("gym tomorrow at 6 for 45 minutes") == 45)
+        #expect(LocalDates.minutes("dentist for an hour and a half") == 90)
+        #expect(LocalDates.minutes("coffee for half an hour") == 30)
+        #expect(LocalDates.minutes("planning for 2 hours") == 120)
+        #expect(LocalDates.minutes("meeting tomorrow at 3pm") == nil, "an hour then")
+        #expect(LocalDates.minutes("dinner on 2026-12-17") == nil, "a date isn't a range")
+        #expect(LocalDates.describe(minutes: 30) == "30 minutes" && LocalDates.describe(minutes: 75) == "1 hour 15 minutes")
+    }
+
+    @Test func onlySendingAndShortcutsWaitForYou() {
+        #expect(!LocalPlan(action: .createEvent).needsConfirmation && !LocalPlan(action: .createReminder).needsConfirmation)
+        #expect(!LocalPlan(action: .createNote).needsConfirmation && !LocalPlan(action: .quitApp).needsConfirmation)
+        #expect(LocalPlan(action: .sendMessage).needsConfirmation && LocalPlan(action: .runShortcut).needsConfirmation)
+        // From Siri or a Shortcut, creating still waits for you to see it.
+        #expect(LocalPlan(action: .createEvent).waitsWhenUnseen)
+        var event = LocalPlan(action: .createEvent)
+        event.title = "Meeting"
+        event.when = LocalDates.When(date: Date(timeIntervalSince1970: 1_797_516_000), hasTime: true)
+        event.minutes = 30
+        #expect(event.toolCall?.args["durationMinutes"]?.int == 30)
+        #expect(event.details.last == "30 minutes")
     }
 }

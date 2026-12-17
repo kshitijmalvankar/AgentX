@@ -36,9 +36,22 @@ struct LocalPlan: Sendable, Equatable {
     var target: String?
     /// The recipient's email address or phone number, from Contacts.
     var address: String?
+    /// An event's length, when you said it ("2 to 2:30pm", "for 45 minutes"); an hour otherwise.
+    var minutes: Int?
 
     /// Creating something, quitting an app or running a Shortcut waits for your OK.
+    /// Only what can't be taken back or could do anything waits for your OK: sending a message,
+    /// running a Shortcut. Events and reminders are added at once (with Undo).
     var needsConfirmation: Bool {
+        switch action {
+        case .runShortcut, .sendMessage: true
+        default: false
+        }
+    }
+
+    /// Asked for by text you didn't type here (Siri, Shortcuts, Spotlight): creating, quitting,
+    /// running or sending still waits for you to see it.
+    var waitsWhenUnseen: Bool {
         switch action {
         case .createEvent, .createReminder, .createNote, .quitApp, .runShortcut, .sendMessage: true
         default: false
@@ -69,7 +82,7 @@ struct LocalPlan: Sendable, Equatable {
         switch action {
         case .createEvent:
             guard let when else { return nil }
-            return ToolCall(name: "calendar_create_event", args: ["title": .string(title), "start": .string(Self.iso(when.date)), "durationMinutes": 60])
+            return ToolCall(name: "calendar_create_event", args: ["title": .string(title), "start": .string(Self.iso(when.date)), "durationMinutes": .number(Double(minutes ?? 60))])
         case .createReminder:
             var args: [String: JSONValue] = ["title": .string(title)]
             if let when { args["due"] = .string(when.hasTime ? Self.iso(when.date) : Self.isoDay(when.date)) }
@@ -127,7 +140,7 @@ struct LocalPlan: Sendable, Equatable {
         case .createEvent, .createReminder:
             var lines = ["“\(title)”"]
             if let when { lines.append(when.hasTime ? when.date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated).hour().minute()) : when.date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))) }
-            if action == .createEvent { lines.append("1 hour") }
+            if action == .createEvent { lines.append(LocalDates.describe(minutes: minutes ?? 60)) }
             return lines
         case .createNote: return [title.isEmpty ? "" : "“\(title)”", noteText ?? ""].filter { !$0.isEmpty }
         case .sendMessage, .draftEmail: return [message.map { "“\($0)”" } ?? ""].filter { !$0.isEmpty }
@@ -268,6 +281,7 @@ final class LocalCommands {
         // "lunch with Enda" → "Lunch with Enda" (the rest stays as you typed it).
         plan.title = clean(o.title).map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? ""
         plan.when = clean(o.when).flatMap { LocalDates.parse($0, now: now) } ?? LocalDates.parse(dateText ?? text, now: now)
+        if action == .createEvent { plan.minutes = LocalDates.minutes(text) }
         plan.level = action == .setVolume && (0...100).contains(o.level) ? o.level : nil
         plan.mode = ["dark", "light"].contains(o.mode.lowercased()) ? o.mode.lowercased() : nil
         plan.app = clean(o.app)

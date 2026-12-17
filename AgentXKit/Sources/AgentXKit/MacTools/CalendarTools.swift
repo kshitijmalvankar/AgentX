@@ -129,6 +129,7 @@ actor CalendarService {
         event.calendar = try calendar.map { try findCalendar(named: $0, for: .event) } ?? store.defaultCalendarForNewEvents
         guard event.calendar != nil else { throw ToolError("There's no default calendar to add events to.") }
         try store.save(event, span: .thisEvent, commit: true)
+        lastAdded = event.calendarItemIdentifier
         return "Added \"\(title)\" on \(ToolDates.describe(start))–\(ToolDates.time(end)) to \(event.calendar.title)."
     }
 
@@ -167,7 +168,23 @@ actor CalendarService {
             reminder.addAlarm(EKAlarm(absoluteDate: due))
         }
         try store.save(reminder, commit: true)
+        lastAdded = reminder.calendarItemIdentifier
         return "Added reminder \"\(title)\"\(due.map { " for \(ToolDates.describe($0))" } ?? "") to \(reminder.calendar.title)."
+    }
+
+    /// The event or reminder added last, so what the launcher just added can be taken back.
+    private(set) var lastAdded: String?
+
+    /// Take back an event or reminder that was just added (the launcher's Undo).
+    func remove(_ id: String) async throws -> String {
+        guard let item = store.calendarItem(withIdentifier: id) else { throw ToolError("It's already gone.") }
+        if let event = item as? EKEvent {
+            try store.remove(event, span: .thisEvent, commit: true)
+        } else if let reminder = item as? EKReminder {
+            try store.remove(reminder, commit: true)
+        }
+        if lastAdded == id { lastAdded = nil }
+        return "Removed “\(item.title ?? "it")”."
     }
 
     /// Tick a reminder off (or back on) by its id. Used by the Today card,

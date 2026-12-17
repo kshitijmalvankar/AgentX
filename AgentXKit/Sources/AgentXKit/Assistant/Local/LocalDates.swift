@@ -82,6 +82,52 @@ enum LocalDates {
         return (hour, minute, !ampm.isEmpty || hour > 12 || hour == 0)
     }
 
+    /// How long, when it's said: "2 pm to 2:30 pm", "from 10 to 11:15am", "3-4pm", "for 45
+    /// minutes", "for an hour and a half". Nil when it isn't (an event then lasts an hour).
+    static func minutes(_ text: String) -> Int? {
+        let t = text.lowercased()
+        if let m = t.firstMatch(of: /\bfor (?:(an?|one|\d{1,2}(?:\.\d)?) ?(?:hours?|hrs?)(?: and (?:a )?half)?|half an hour|(\d{1,3}) ?(?:minutes?|mins?))\b/) {
+            if let n = m.2.flatMap({ Int($0) }) { return n > 0 ? n : nil }
+            if m.1 == nil { return 30 }   // half an hour
+            let count = m.1.map { ["a", "an", "one"].contains(String($0)) ? 1 : Double($0) ?? 1 } ?? 1
+            let half = m.0.contains("half") ? 30 : 0
+            return Int(count * 60) + half
+        }
+        let ampm = #"(a\.?m\.?|p\.?m\.?)"#
+        let time = #"(\d{1,2})(?::(\d{2}))? ?"# + ampm + "?"
+        let pattern = #"\b"# + time + #" ?(?:to|until|till|–|-) ?"# + time + #"(?![\d:])"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let m = regex.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) else { return nil }
+        func part(_ i: Int) -> String? { Range(m.range(at: i), in: t).map { String(t[$0]) } }
+        guard var h1 = part(1).flatMap(Int.init), var h2 = part(4).flatMap(Int.init), h1 <= 23, h2 <= 23 else { return nil }
+        let m1 = part(2).flatMap(Int.init) ?? 0, m2 = part(5).flatMap(Int.init) ?? 0
+        let p1 = part(3), p2 = part(6)
+        // "3-4" alone could be anything; a time needs am/pm, minutes or "to".
+        let joiner = t[Range(m.range, in: t)!]
+        guard p1 != nil || p2 != nil || part(2) != nil || part(5) != nil || joiner.contains("to") || joiner.contains("til") else { return nil }
+        func hour24(_ h: Int, _ p: String?) -> Int {
+            guard let p else { return h }
+            if p.hasPrefix("p"), h < 12 { return h + 12 }
+            if p.hasPrefix("a"), h == 12 { return 0 }
+            return h
+        }
+        // "2 to 3pm": the start shares the end's am/pm, unless that would put it after the end.
+        h1 = hour24(h1, p1 ?? (hour24(h1, p2) <= hour24(h2, p2) ? p2 : nil))
+        h2 = hour24(h2, p2 ?? p1)
+        var length = (h2 * 60 + m2) - (h1 * 60 + m1)
+        if length <= 0 { length += 12 * 60 }   // "11 to 1"
+        if length <= 0 { length += 12 * 60 }
+        return length <= 16 * 60 ? length : nil
+    }
+
+    /// "30 minutes", "1 hour", "1 hour 15 minutes".
+    static func describe(minutes: Int) -> String {
+        let h = minutes / 60, m = minutes % 60
+        let hours = h == 0 ? nil : h == 1 ? "1 hour" : "\(h) hours"
+        let mins = m == 0 ? nil : m == 1 ? "1 minute" : "\(m) minutes"
+        return [hours, mins].compactMap { $0 }.joined(separator: " ")
+    }
+
     private static func detect(_ t: String) -> (date: Date, text: String)? {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue),
               let match = detector.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)), let date = match.date,

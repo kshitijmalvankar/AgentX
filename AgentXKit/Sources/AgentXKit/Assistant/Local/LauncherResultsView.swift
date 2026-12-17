@@ -117,11 +117,17 @@ struct LocalCommandCard: View {
                     ProgressView().controlSize(.small)
                     Text(plan.headline).foregroundStyle(.secondary)
                 }
-            case .done(let text):
-                Label(text, systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.primary)
-                    .symbolRenderingMode(.multicolor)
-                    .textSelection(.enabled)
+            case .done(let text, let undo):
+                HStack(alignment: .firstTextBaseline) {
+                    Label(text, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.primary)
+                        .symbolRenderingMode(.multicolor)
+                        .textSelection(.enabled)
+                    if let undo {
+                        Spacer()
+                        Button("Undo") { launcher.undoAdded(undo) }.secondaryButton()
+                    }
+                }
             case .info(let title, let text):
                 header(title, icon: "calendar")
                 ScrollView {

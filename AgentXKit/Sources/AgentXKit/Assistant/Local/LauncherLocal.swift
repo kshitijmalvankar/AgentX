@@ -8,7 +8,8 @@ enum LocalState: Equatable {
     /// Ready; waits for Return (creating something, quitting an app, running a Shortcut).
     case confirm(LocalPlan)
     case working(LocalPlan)
-    case done(String)
+    /// Done; `undo` is the event or reminder just added, which Undo removes.
+    case done(String, undo: String? = nil)
     /// Something to read (your calendar, your reminders).
     case info(title: String, text: String)
     /// It couldn't be done; the text can still go to Claude.
@@ -307,7 +308,7 @@ extension LauncherController {
         switch action {
         case .open(let url): url.isFileURL || url.scheme == "x-apple.systempreferences"
         case .copy, .doOnMac, .askClaude, .aboutSelection, .aboutScreen: true
-        case .local(let plan): !plan.needsConfirmation
+        case .local(let plan): !plan.waitsWhenUnseen
         case .tool, .code: false
         }
     }
@@ -484,7 +485,8 @@ extension LauncherController {
                     submit(text)
                 } else if let missing = plan.missing {
                     local = .failed(missing, text: text)
-                } else if plan.needsConfirmation {
+                } else if plan.needsConfirmation || (outsideRequest == text && plan.waitsWhenUnseen) {
+                    // Sending or running waits for your OK; so does creating, when the words came from Siri or a Shortcut.
                     local = .confirm(plan)
                 } else {
                     await execute(plan)
@@ -519,11 +521,23 @@ extension LauncherController {
         guard let call = plan.toolCall else { return }
         local = .working(plan)
         let isRead = plan.action == .showCalendar || plan.action == .showReminders
-        await run(name: call.name, args: call.args, done: plan.headline, closeAfter: false, readTitle: isRead ? plan.headline : nil)
+        let adds = plan.action == .createEvent || plan.action == .createReminder
+        await run(name: call.name, args: call.args, done: plan.headline, closeAfter: false, readTitle: isRead ? plan.headline : nil, undoable: adds)
+    }
+
+    /// Undo on "Added …": take the event or reminder back out.
+    func undoAdded(_ id: String) {
+        Task {
+            do {
+                local = .done(try await CalendarService.shared.remove(id))
+            } catch {
+                local = .failed(error.localizedDescription, text: query)
+            }
+        }
     }
 
     /// Run one of AgentX's Mac tools for you, and log it.
-    func run(name: String, args: JSONValue, done: String, closeAfter: Bool, readTitle: String? = nil) async {
+    func run(name: String, args: JSONValue, done: String, closeAfter: Bool, readTitle: String? = nil, undoable: Bool = false) async {
         let output = await MacToolbox.invoke(name: name, arguments: args, origin: "Launcher")
         let text = output["text"]?.string ?? ""
         if output["isError"]?.bool == true {
@@ -541,7 +555,7 @@ extension LauncherController {
         } else if closeAfter {
             hide()
         } else {
-            local = .done(text.isEmpty ? done : text)
+            local = .done(text.isEmpty ? done : text, undo: undoable ? await CalendarService.shared.lastAdded : nil)
         }
     }
 
