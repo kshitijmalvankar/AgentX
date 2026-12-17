@@ -245,6 +245,34 @@ How runs behave:
 - Pausing automations (or **Stop everything**) pauses triggers too.
 - Automations and run history are stored in `~/Library/Application Support/AgentX/`.
 
+### Long tasks
+
+A **long task** is a job Claude keeps working on until it's done, such as "fix the failing tests in MyNetwork" or "sort everything in my Downloads".
+
+To start one:
+- turn on **Keep going until it's done** in New Session (permissions switch to Auto: Claude Code approves routine steps and asks before risky ones);
+- or choose **Keep Going Until Done…** from any conversation's ••• menu.
+
+While it works:
+- Claude doesn't stop to report back. When a turn ends before the job is done, AgentX tells it to keep going. When it's finished (or blocked), Claude says so with a summary and you get a notification.
+- It asks you only when it can't go on. Questions and approvals wait for you with no timeout, in the conversation, the menu bar and on your phone.
+- A banner at the top of the conversation shows the goal, progress from Claude's to-do list ("4 of 9"), working time, and Pause, Resume and Stop. The dashboard, the menu bar and the phone list tasks too.
+- The Mac doesn't go to sleep on its own while a task works (the display can, and closing the lid still sleeps it).
+
+Limits:
+- **Time:** none by default. You can pick 30 minutes to 8 hours per task.
+- **Your plan's 5-hour limit:** the task waits for the reset and carries on by itself.
+- **Your weekly limit:** the task stops when weekly usage reaches 75%.
+- **Stuck:** three turns in a row with no tool use and no progress pause it. So do three interruptions in an hour.
+
+Quitting:
+- If a task is still working, ⌘Q asks: **Keep Running in Background** (the windows close, the Dock icon hides, and AgentX stays in the menu bar), **Quit When It's Done**, or **Pause and Quit**.
+- After quitting, a crash, or the engine stopping, the task carries on in the same session the next time AgentX opens.
+- Logging out, restarting or shutting down doesn't ask.
+- **Stop Everything** stops every task, and stopped tasks don't carry on by themselves.
+
+Each step is in the activity log under **Long tasks**. Tasks are stored in `tasks.json` next to the automations.
+
 ### GitHub
 
 The **GitHub** section and a dashboard card show your contribution calendar (the green squares), streaks, and every repository: language, stars, open issues and PRs, last push, and, for repos cloned on this Mac, uncommitted changes and unpushed commits. AgentX reads GitHub through the GitHub CLI (`gh`) you're already signed in to, so it never sees or stores a token. Local status comes from `git` in your project folders (`~/Projects`, `~/Developer`, … and folders you've used with Claude Code). Double-click a repo to open it on GitHub. Right-click it for Show in Finder, New Session Here or Copy URL. Data refreshes when shown, at most every 10 minutes, or with the refresh button.
@@ -302,5 +330,5 @@ node agent-core/scripts/smoke.ts   # read-only check against the real SDK, no qu
 - [x] M7: memory (Settings → Memory) and context (what's on screen, selection, browser tab, Look at Window)
 - [x] M8: Siri, Shortcuts, Spotlight, right-click Services, voice, Control Center
 - [x] M9: proactive triggers (files, calendar, apps, wake and unlock, power and battery, mail, GitHub)
-- [ ] M10: long-running tasks with check-ins
+- [x] M10: long tasks that keep going until they're done, with check-ins, plan-limit waits and resume after quitting
 - [ ] M11: operating other apps through Accessibility
