@@ -6,3 +6,9 @@ AGENTX_BUNDLE_ID_SUFFIX =
 AGENTX_URL_SCHEME = agentx
 // The installed app never points at the repo: it runs the agent-core embedded in its bundle.
 AGENTX_CORE_PATH =
+
+// No debugger can attach to the installed app. Xcode adds get-task-allow to
+// development-signed builds, which would let any program running as you attach
+// to AgentX and use its permissions (Calendar, Contacts, Automation, microphone).
+// AgentX Dev keeps it so it can be debugged.
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO
