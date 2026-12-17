@@ -39,6 +39,9 @@ private struct GeneralSettings: View {
             }
             Section("Programs") {
                 LabeledContent("Node.js", value: model.client.paths?.node?.abbreviatingHome ?? "Not found")
+                if let node = model.client.paths?.node, let trust = model.client.nodeTrust {
+                    NodeTrustRow(node: node, trust: trust)
+                }
                 LabeledContent("agent-core", value: model.client.paths?.agentCore?.abbreviatingHome ?? "Not found")
                 LabeledContent("claude CLI", value: model.client.paths?.claude?.abbreviatingHome ?? "Not found")
                 TextField("Node.js path override", text: $nodeOverride, prompt: Text("Automatic"))
@@ -47,6 +50,49 @@ private struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Whether the engine's Node.js is trusted, and a way to trust one AgentX can't check
+/// (Homebrew's isn't signed).
+private struct NodeTrustRow: View {
+    @Environment(AppModel.self) private var model
+    let node: String
+    let trust: NodeTrust.Verdict
+    @State private var confirming = false
+    @State private var error: String?
+
+    var body: some View {
+        LabeledContent("Node.js check") {
+            HStack {
+                Label(trust.label, systemImage: trust.isTrusted ? "checkmark.shield" : "exclamationmark.shield")
+                    .foregroundStyle(trust.isTrusted ? Color.secondary : Color.orange)
+                switch trust {
+                case .untrusted:
+                    Button("Trust This Node.js…") { confirming = true }
+                case .trustedByYou:
+                    Button("Stop Trusting") {
+                        KeychainNodeTrust().remove(NodeTrust.resolve(node))
+                        Task { await model.restartEngine() }
+                    }
+                default:
+                    EmptyView()
+                }
+            }
+        }
+        .confirmationDialog("Trust this Node.js?", isPresented: $confirming) {
+            Button("Trust and Restart Engine") {
+                do {
+                    try NodeTrust.trust(node)
+                    Task { await model.restartEngine() }
+                } catch let failure {
+                    error = failure.localizedDescription
+                }
+            }
+        } message: {
+            Text("\(NodeTrust.resolve(node)) isn't signed by the Node.js project. AgentX will run its engine with this exact file. If the file changes (an update, or another program replacing it), AgentX asks again.")
+        }
+        if let error { Text(error).font(.caption).foregroundStyle(.red) }
     }
 }
 

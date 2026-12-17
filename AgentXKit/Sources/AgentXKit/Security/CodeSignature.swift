@@ -17,16 +17,19 @@ public enum CodeSignature {
 
     /// Checks that `path` is signed by `team` with a valid Developer ID
     /// signature. Hashing a ~350 MB binary takes about a second, so the result
-    /// is cached until the file changes (size, modification date, inode).
+    /// is cached until the file changes (size, inode, modification time, and its
+    /// status-change time, which no program can set back).
     static func verify(path: String, team: String = anthropicTeam, cache: UserDefaults = .standard) -> Status {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else { return .missing }
+        var info = stat()
+        guard stat(path, &info) == 0 else { return .missing }
         let fingerprint = [
             path, team,
-            "\(attrs[.size] ?? "")",
-            "\((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)",
-            "\(attrs[.systemFileNumber] ?? "")",
+            "\(info.st_size)", "\(info.st_ino)",
+            "\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)",
+            "\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)",
         ].joined(separator: "|")
-        let cacheKey = "codeSignatureVerified"
+        // One entry per team, so checking Node doesn't push out Claude Code's.
+        let cacheKey = team == anthropicTeam ? "codeSignatureVerified" : "codeSignatureVerified.\(team)"
         if cache.string(forKey: cacheKey) == fingerprint { return .verified(team: team) }
 
         let status = check(path: path, requirement: "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\"")

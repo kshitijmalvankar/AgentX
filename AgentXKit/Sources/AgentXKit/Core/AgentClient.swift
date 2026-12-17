@@ -34,6 +34,8 @@ public final class AgentClient {
     public private(set) var status: Status = .stopped
     public private(set) var sdkVersion: String?
     public private(set) var paths: ToolPaths?
+    /// Whether the Node.js that runs the engine can be trusted, and why.
+    public private(set) var nodeTrust: NodeTrust.Verdict?
     /// Last lines the sidecar wrote to stderr, shown in Settings > Diagnostics.
     public private(set) var recentLog: [String] = []
     /// Process id of agent-core; Claude Code processes it starts are its children.
@@ -61,10 +63,19 @@ public final class AgentClient {
         let paths = await ToolLocator.fast()
         self.paths = paths
 
-        guard let node = paths.node else {
+        guard let found = paths.node else {
             status = .failed("Node.js wasn't found. Install it (brew install node) or set its path in Settings.")
             return
         }
+        // Node runs the engine with AgentX's permissions: only a Node.js AgentX can trust,
+        // and the very file it checked (not a symlink that could change in between).
+        let verdict = await Task.detached(priority: .userInitiated) { NodeTrust.check(found) }.value
+        nodeTrust = verdict
+        if case .untrusted(let why) = verdict {
+            status = .failed("AgentX didn't start its engine because the Node.js at \(found.abbreviatingHome) \(why). Install Node.js from nodejs.org or with nvm, or trust this one in Settings → General.")
+            return
+        }
+        let node = NodeTrust.resolve(found)
         guard let core = paths.agentCore else {
             status = .failed("The agent-core folder wasn't found. Set its path in Settings.")
             return
