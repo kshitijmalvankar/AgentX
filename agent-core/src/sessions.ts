@@ -36,9 +36,10 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { AsyncQueue } from "./asyncQueue.ts";
 import { datedByLastMessage } from "./lastActivity.ts";
-import { askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
+import { agentxServer, askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
 import { isReadOnlyConnectorTool, POLICY_INSTRUCTIONS, SessionPolicy, untrustedReminder } from "./policy.ts";
 import { handle, log, notify, request } from "./rpc.ts";
+import { TASK_FINISHED_TOOL, taskFinishedTool, taskInstructions, type TaskParams } from "./task.ts";
 
 /** Load the same settings Claude Code uses: ~/.claude, project .claude/, and local overrides. */
 const ALL_SETTINGS = ["user", "project", "local"] as const;
@@ -121,6 +122,8 @@ type StartParams = {
   taint?: string;
   /** Pictures sent with the first prompt. */
   images?: ImageInput[];
+  /** A long task: Claude works to the end and calls task_finished (the app sends "keep going" between turns). */
+  task?: TaskParams;
 };
 
 type PermissionAnswer = {
@@ -168,7 +171,13 @@ class LiveSession {
           trustConnectorReads: () => security.trustConnectorReads,
         })
       : undefined;
-    const append = [params.appendSystemPrompt, this.policy ? POLICY_INSTRUCTIONS : undefined].filter(Boolean).join("\n\n") || undefined;
+    const task = params.task?.goal?.trim() ? params.task : undefined;
+    const append = [params.appendSystemPrompt, this.policy ? POLICY_INSTRUCTIONS : undefined, task ? taskInstructions(task.goal) : undefined]
+      .filter(Boolean).join("\n\n") || undefined;
+    const taskTools = task ? [taskFinishedTool(this.handle, () => this.sessionId)] : [];
+    const allowedTools = assistant
+      ? [...(params.allowedTools ?? []), ...autoAllowedTools({ unattended }), ...ASSISTANT_READ_TOOLS]
+      : params.allowedTools;
     this.q = query({
       prompt: this.input,
       options: {
@@ -184,8 +193,10 @@ class LiveSession {
         canUseTool: this.canUseTool,
         hooks: this.policy ? this.policyHooks(this.policy) : undefined,
         pathToClaudeCodeExecutable: security.claudePath,
-        mcpServers: assistant ? { ...params.mcpServers, agentx: macToolsServer(this.handle, { unattended }) } : params.mcpServers,
-        allowedTools: assistant ? [...(params.allowedTools ?? []), ...autoAllowedTools({ unattended }), ...ASSISTANT_READ_TOOLS] : params.allowedTools,
+        mcpServers: assistant
+          ? { ...params.mcpServers, agentx: macToolsServer(this.handle, { unattended, extra: taskTools }) }
+          : task ? { ...params.mcpServers, agentx: agentxServer(taskTools) } : params.mcpServers,
+        allowedTools: task ? [...(allowedTools ?? []), TASK_FINISHED_TOOL] : allowedTools,
         additionalDirectories: assistant ? [homedir()] : undefined,
         abortController: this.abort,
         stderr: (data) => log(`[claude ${this.handle.slice(0, 8)}]`, data.trimEnd()),

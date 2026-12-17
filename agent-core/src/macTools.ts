@@ -91,17 +91,28 @@ export function toolsFor(opts: { unattended?: boolean } = {}): ToolDef[] {
   return definitions.filter((d) => !(opts.unattended && d.attendedOnly));
 }
 
-/** A fresh MCP server for one assistant session. */
-export function macToolsServer(sessionHandle: string, opts: { unattended?: boolean } = {}): McpSdkServerConfigWithInstance {
+/** Tools an in-process MCP server can hold (built with the SDK's `tool()`). */
+export type ServerTools = NonNullable<Parameters<typeof createSdkMcpServer>[0]["tools"]>;
+
+/** A fresh MCP server for one assistant session. `extra`: AgentX's own tools defined in agent-core (task_finished). */
+export function macToolsServer(sessionHandle: string, opts: { unattended?: boolean; extra?: ServerTools } = {}): McpSdkServerConfigWithInstance {
+  return agentxServer([
+    ...toolsFor(opts).map((d) =>
+      tool(d.name, d.description, zodShape(d.parameters) as any, (args: Record<string, unknown>) => invokeInApp(d.name, args, sessionHandle)),
+    ),
+    ...(opts.extra ?? []),
+  ]);
+}
+
+/** The "agentx" MCP server with just these tools (a coding session's task_finished). */
+export function agentxServer(tools: ServerTools): McpSdkServerConfigWithInstance {
   return createSdkMcpServer({
     name: "agentx",
     version: "0.1.0",
     // Load the tools up front instead of behind ToolSearch: saves a round
     // trip on every assistant request, which matters in the launcher.
     alwaysLoad: true,
-    tools: toolsFor(opts).map((d) =>
-      tool(d.name, d.description, zodShape(d.parameters) as any, (args: Record<string, unknown>) => invokeInApp(d.name, args, sessionHandle)),
-    ),
+    tools,
   });
 }
 
