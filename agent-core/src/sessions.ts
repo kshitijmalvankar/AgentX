@@ -35,6 +35,7 @@ import {
   type PostToolUseHookInput,
 } from "@anthropic-ai/claude-agent-sdk";
 import { AsyncQueue } from "./asyncQueue.ts";
+import { datedByLastMessage } from "./lastActivity.ts";
 import { askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
 import { isReadOnlyConnectorTool, POLICY_INSTRUCTIONS, SessionPolicy, untrustedReminder } from "./policy.ts";
 import { handle, log, notify, request } from "./rpc.ts";
@@ -544,12 +545,16 @@ export function registerSessionHandlers(): void {
   });
 
   handle("sessions.list", async (p: { dir?: string; limit?: number; offset?: number }) => {
-    const sessions = await listSessions({ dir: p.dir, limit: p.limit, offset: p.offset });
+    // Dated by their last message, not the file's time (Claude Code appends bookkeeping to old sessions).
+    const sessions = await datedByLastMessage(await listSessions({ dir: p.dir, limit: p.limit, offset: p.offset }));
     const running = new Map([...live.values()].filter((s) => s.sessionId).map((s) => [s.sessionId!, s]));
     return sessions.map((s) => ({ ...s, liveHandle: running.get(s.sessionId)?.handle, liveState: running.get(s.sessionId)?.state }));
   });
 
-  handle("sessions.info", (p: { sessionId: string; dir?: string }) => getSessionInfo(p.sessionId, { dir: p.dir }));
+  handle("sessions.info", async (p: { sessionId: string; dir?: string }) => {
+    const info = await getSessionInfo(p.sessionId, { dir: p.dir });
+    return info ? (await datedByLastMessage([info]))[0] : info;
+  });
 
   handle("sessions.messages", (p: { sessionId: string; dir?: string; limit?: number; offset?: number }) =>
     getSessionMessages(p.sessionId, { dir: p.dir, limit: p.limit, offset: p.offset }),
