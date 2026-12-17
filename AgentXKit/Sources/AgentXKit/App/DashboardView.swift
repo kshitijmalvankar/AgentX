@@ -293,12 +293,15 @@ private struct AgentsCard: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let live = model.sessions.liveConversations
+        let tasks = model.tasks.shown()
+        let live = model.sessions.liveConversations.filter { c in
+            !tasks.contains { $0.conversationID == c.id || ($0.sessionId != nil && $0.sessionId == c.sessionId) }
+        }
         let approvals = model.sessions.approvals
         GlassCard("Agents", symbol: "bolt.fill", tint: .green) {
             Text(live.isEmpty ? "" : "\(live.count) open").font(.caption).foregroundStyle(.secondary)
         } content: {
-            if live.isEmpty && approvals.isEmpty {
+            if live.isEmpty && approvals.isEmpty && tasks.isEmpty {
                 EmptyNote(text: "Nothing running. Start one with New Session.", symbol: "moon.zzz")
             }
             ForEach(approvals) { approval in
@@ -319,6 +322,15 @@ private struct AgentsCard: View {
                 .font(.callout)
                 .padding(8)
                 .background(.orange.opacity(0.1), in: .rect(cornerRadius: 10))
+            }
+            ForEach(tasks) { task in
+                CardRow(title: task.title, subtitle: task.statusLine) {
+                    Image(systemName: "checklist").foregroundStyle(.secondary)
+                } trailing: {
+                    TaskBadge(task: task)
+                } action: {
+                    model.openSession(task.sessionId ?? task.conversationID)
+                }
             }
             ForEach(live) { c in
                 CardRow(title: c.title, subtitle: c.kind == .coding ? (c.cwd as NSString).lastPathComponent : "On this Mac") {

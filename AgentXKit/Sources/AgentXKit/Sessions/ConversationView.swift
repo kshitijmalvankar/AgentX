@@ -15,6 +15,7 @@ struct ConversationView: View {
 
     @State private var tab: Tab = .chat
     @State private var draft = ""
+    @State private var showTaskSheet = false
 
     private var store: SessionStore { model.sessions }
 
@@ -23,6 +24,10 @@ struct ConversationView: View {
             header
             Divider()
             OpenElsewhereBanner(owners: store.externalOwners(of: conversation))
+            if let task = model.tasks.latestTask(forConversation: conversation.id, sessionId: conversation.sessionId) {
+                TaskBanner(task: task)
+                Divider()
+            }
             switch tab {
             case .chat:
                 TranscriptView(conversation: conversation)
@@ -45,6 +50,11 @@ struct ConversationView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(conversation.title)
         .navigationSubtitle(conversation.kind == .assistant ? "On this Mac" : conversation.cwd.abbreviatingHome)
+        .sheet(isPresented: $showTaskSheet) { TaskSheet(conversation: conversation) }
+    }
+
+    private var hasActiveTask: Bool {
+        model.tasks.task(forConversation: conversation.id, sessionId: conversation.sessionId) != nil
     }
 
     // MARK: Header
@@ -96,6 +106,9 @@ struct ConversationView: View {
                         model.pendingTrash = (conversation.sessionId ?? conversation.id, conversation.title)
                     }
                 }
+                Button("Keep Going Until Done…", systemImage: "checklist") { showTaskSheet = true }
+                    .disabled(conversation.isWorking || hasActiveTask || phoneSyncOn)
+                    .help("Let Claude work on this until it's finished, checking in only when it needs you")
                 Button(phoneSyncOn ? "Show Phone Sync" : "Continue on Phone", systemImage: "iphone") {
                     if phoneSyncOn { tab = .terminal } else { startPhoneSync() }
                 }

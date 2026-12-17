@@ -320,6 +320,7 @@ private struct RequestIcon: View {
         case "system_volume": return "speaker.wave.2"
         case "ui_type": return "keyboard"
         case "ui_click", "screen_point": return "cursorarrow.click"
+        case "task_finished": return "flag.checkered"
         default: return ToolPresentation.symbol(for: tool)
         }
     }

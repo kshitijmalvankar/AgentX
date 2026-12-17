@@ -90,6 +90,24 @@ struct MenuBarContent: View {
                 }
             }
 
+            let tasks = model.tasks.shown()
+            if !tasks.isEmpty {
+                Text("Long tasks").font(.subheadline.bold())
+                ForEach(tasks) { task in
+                    Button { show(task.sessionId ?? task.conversationID) } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(task.title).lineLimit(1)
+                                Text(task.statusLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            TaskBadge(task: task)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
             let live = model.sessions.liveConversations
             if !live.isEmpty {
                 Text("Running").font(.subheadline.bold())
@@ -105,7 +123,7 @@ struct MenuBarContent: View {
                 }
             }
 
-            if live.isEmpty && approvals.isEmpty {
+            if live.isEmpty && approvals.isEmpty && !tasks.contains(where: { !$0.isOver }) {
                 Text("Nothing running.").font(.callout).foregroundStyle(.secondary)
             } else {
                 Button("Stop Everything", systemImage: "stop.circle", role: .destructive) {
@@ -113,7 +131,7 @@ struct MenuBarContent: View {
                 }
                 .secondaryButton()
                 .controlSize(.small)
-                .help("Stop every running Claude session, deny what's waiting, and pause automations (⌃⌥⌘. by default)")
+                .help("Stop every running Claude session and long task, deny what's waiting, and pause automations (⌃⌥⌘. by default)")
             }
 
             Divider()

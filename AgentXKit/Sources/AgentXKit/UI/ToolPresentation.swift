@@ -61,6 +61,7 @@ enum ToolPresentation {
         "context_now": "Looked at what you're working on",
         "screen_look": "Looked at your screen",
         "screen_point": "Pointed at",
+        "task_finished": "Finished the task",
     ]
 
     /// A tool call as a short sentence: what Claude did, and to what.
@@ -81,6 +82,8 @@ enum ToolPresentation {
         case "WebFetch": return ("Read", URL(string: summary)?.host ?? summary)
         case "Agent", "Task": return ("Asked a helper agent to", summary.lowercasedFirst)
         case "TodoWrite": return ("Updated the to-do list", summary)
+        case "TaskCreate": return ("Added a to-do", input["subject"]?.string ?? summary)
+        case "TaskUpdate": return ("Updated a to-do", input["status"]?.string?.replacingOccurrences(of: "_", with: " ") ?? summary)
         case "Skill": return ("Used the skill", summary)
         case "ToolSearch": return ("Looked up tools", "")
         case "AskUserQuestion": return ("Asked you a question", "")
@@ -107,6 +110,9 @@ enum ToolPresentation {
             }
         case "calendar_create_event": return [s("title"), when("start")].compactMap { $0 }.joined(separator: " · ")
         case "reminders_create": return [s("title"), when("due")].compactMap { $0 }.joined(separator: " · ")
+        case "task_finished":
+            let summary = s("summary").map { String($0.split(separator: "\n").first ?? "") } ?? ""
+            return s("outcome") == "blocked" ? "Blocked: \(summary)" : summary
         case "system_appearance": return s("mode")?.capitalized ?? ""
         case "system_volume": return input["level"]?.int.map { "\($0)%" } ?? ""
         case "mail_draft", "mail_send": return [s("subject"), recipients.isEmpty ? nil : "to \(recipients)"].compactMap { $0 }.joined(separator: " ")

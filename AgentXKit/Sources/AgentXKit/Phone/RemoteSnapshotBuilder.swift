@@ -14,7 +14,7 @@ enum RemoteSnapshotBuilder {
             vitals: model.system.latest.map(vitals),
             usage: model.usage.usage?.windows.map { .init(label: $0.label, fraction: $0.fraction, resetsAt: $0.resetsAt) } ?? [],
             approvals: model.sessions.approvals.map { approval(model, $0) },
-            conversations: conversations(model.sessions),
+            conversations: conversations(model.sessions, tasks: model.tasks),
             today: today(model.today.agenda, completed: model.today.completed),
             automations: model.automations.automations.map { a in
                 let last = model.automations.lastRun(of: a)
@@ -54,24 +54,38 @@ enum RemoteSnapshotBuilder {
     static func phoneID(_ c: Conversation) -> String { c.id }
 
     /// Mac conversations, newest first (live ones on top), then running coding sessions.
-    static func conversations(_ store: SessionStore, limit: Int = 30) -> [RemoteSnapshot.Conversation] {
+    static func conversations(_ store: SessionStore, tasks: TaskStore? = nil, limit: Int = 30) -> [RemoteSnapshot.Conversation] {
+        // A conversation working on a long task shows the task's progress instead of its state.
+        func state(_ c: Conversation?, sessionId: String? = nil) -> String? {
+            if let tasks, let task = tasks.latestTask(forConversation: c?.id ?? sessionId ?? "", sessionId: c?.sessionId ?? sessionId),
+               !task.isOver || Date().timeIntervalSince(task.updatedAt) < 12 * 3600 {
+                return task.compactLine
+            }
+            return c?.liveState?.label
+        }
         var result: [RemoteSnapshot.Conversation] = []
         var seen = Set<String>()
         let liveMac = store.conversations.values.filter { $0.kind == .assistant && $0.isLive }.sorted { $0.title < $1.title }
         for c in liveMac {
             seen.insert(c.id)
             if let sid = c.sessionId { seen.insert(sid) }
-            result.append(.init(id: phoneID(c), title: c.title, updated: Date(), state: c.liveState?.label, isMac: true, project: nil))
+            result.append(.init(id: phoneID(c), title: c.title, updated: Date(), state: state(c), isMac: true, project: nil))
         }
         for s in store.assistantSessions where !seen.contains(s.sessionId) {
             seen.insert(s.sessionId)
             let open = store.conversation(forSessionId: s.sessionId)
             result.append(.init(id: open.map(phoneID) ?? s.sessionId, title: s.title, updated: s.modifiedDate,
-                                state: open?.liveState?.label, isMac: true, project: nil))
+                                state: state(open, sessionId: s.sessionId), isMac: true, project: nil))
         }
         result = Array(result.prefix(limit))
-        for c in store.liveConversations where c.kind == .coding {
-            result.append(.init(id: phoneID(c), title: c.title, updated: Date(), state: c.liveState?.label,
+        var coding = store.liveConversations.filter { $0.kind == .coding }
+        // Coding tasks show while they wait (for you, the plan, or a retry), not only while live.
+        for task in tasks?.active ?? [] where task.kind == .coding {
+            if let c = store.conversations[task.conversationID] ?? task.sessionId.flatMap(store.conversation(forSessionId:)),
+               !coding.contains(where: { $0 === c }) { coding.append(c) }
+        }
+        for c in coding {
+            result.append(.init(id: phoneID(c), title: c.title, updated: Date(), state: state(c),
                                 isMac: false, project: c.projectName))
         }
         return result

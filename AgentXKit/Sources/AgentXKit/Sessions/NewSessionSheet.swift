@@ -11,6 +11,9 @@ struct NewSessionSheet: View {
     @State private var modelChoice: String = ""
     @State private var mode: PermissionModeOption = .default
     @State private var starting = false
+    /// Work on it as a long task, until it's done.
+    @State private var keepGoing = false
+    @State private var minutes: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -53,6 +56,23 @@ struct NewSessionSheet: View {
                 }
             }
 
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: $keepGoing) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Keep going until it's done")
+                        Text("Claude works without stopping to report back, and asks only when it can't go on.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .onChange(of: keepGoing) { _, on in
+                    // Auto: Claude Code approves routine steps and asks before risky ones.
+                    if on, mode == .default { mode = .auto }
+                }
+                if keepGoing { TaskLimitsPicker(minutes: $minutes) }
+            }
+
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.secondaryButton()
@@ -86,8 +106,16 @@ struct NewSessionSheet: View {
     private func start() {
         starting = true
         let (folder, prompt, choice, mode) = (folder, prompt, modelChoice, mode)
+        let (keepGoing, minutes) = (keepGoing, minutes)
         model.sidebar = .sessions
         dismiss()
-        Task { await model.sessions.startNew(cwd: folder, prompt: prompt, model: choice.isEmpty ? nil : choice, mode: mode) }
+        Task {
+            if keepGoing {
+                await model.taskRunner.start(kind: .coding, cwd: folder, goal: prompt, limits: .init(maxWorkMinutes: minutes),
+                                             model: choice.isEmpty ? nil : choice, mode: mode)
+            } else {
+                await model.sessions.startNew(cwd: folder, prompt: prompt, model: choice.isEmpty ? nil : choice, mode: mode)
+            }
+        }
     }
 }

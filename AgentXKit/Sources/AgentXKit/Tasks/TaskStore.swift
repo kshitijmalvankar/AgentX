@@ -25,6 +25,11 @@ public final class TaskStore {
 
     public var active: [LongTask] { tasks.filter(\.isActive) }
     public var anyWorking: Bool { tasks.contains(where: \.isWorking) }
+    /// Tasks to list: those not over, and those that ended in the last 12 hours. Newest first.
+    public func shown(now: Date = Date()) -> [LongTask] {
+        tasks.filter { !$0.isOver || now.timeIntervalSince($0.updatedAt) < 12 * 3600 }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
 
     public func task(id: UUID) -> LongTask? { tasks.first { $0.id == id } }
 
