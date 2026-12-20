@@ -12,10 +12,19 @@ struct ChatChooserTests {
         var topic: ChatRouter.Topic?
         var asked: [String] = []
         var warmUps = 0
+        var takes: Duration?
         init(_ topic: ChatRouter.Topic?) { self.topic = topic }
+
+        @MainActor func sort(_ text: String) async -> ChatRouter.Topic? {
+            asked.append(text)
+            let topic = topic
+            guard let takes else { return topic }
+            do { try await Task.sleep(for: takes) } catch { return nil }
+            return topic
+        }
     }
     private func chooser(_ sorter: Sorter, pause: Duration = .zero) -> ChatChooser {
-        ChatChooser(pause: pause, warmUp: { sorter.warmUps += 1 }) { sorter.asked.append($0); return sorter.topic }
+        ChatChooser(pause: pause, warmUp: { sorter.warmUps += 1 }, sort: sorter.sort)
     }
     private func wait(_ done: () -> Bool) async {
         for _ in 0..<400 where !done() { try? await Task.sleep(for: .milliseconds(5)) }
@@ -36,32 +45,54 @@ struct ChatChooserTests {
         #expect(sorter.warmUps == 1, "once, with the first text that needs the model")
     }
 
-    @Test func nothingYouTypedSinceTheLastLookGoesToChatGPT() async {
-        let sorter = Sorter(.everyday), c = chooser(sorter)
+    @Test func aQuickReturnIsStillSortedFirst() async {
+        let sorter = Sorter(.everyday), c = chooser(sorter, pause: .seconds(60))
         c.textChanged("why is the sky blue", in: ready)
+        #expect(c.choice(in: ready).engine == .claude, "nothing has been worked out yet")
+        #expect(await c.engine(for: "why is the sky blue ", in: ready) == .chatgpt)
+        #expect(sorter.asked == ["why is the sky blue"])
+
+        // What's on screen is for the text before; what you send is looked at again.
+        c.textChanged("draw a whale", in: ready)
+        sorter.topic = .personal
+        c.textChanged("the boiler is making a noise", in: ready)
+        #expect(c.choice(in: ready).engine == .chatgpt, "the last choice stays on screen while you type")
+        #expect(await c.engine(for: "the boiler is making a noise", in: ready) == .claude)
+        // Not sure is Claude's.
+        sorter.topic = nil
+        #expect(await c.engine(for: "hmm", in: ready) == .claude)
+    }
+
+    @Test func returnUsesTheLookThatsUnderWay() async {
+        let sorter = Sorter(.everyday)
+        sorter.takes = .milliseconds(60)
+        let c = chooser(sorter)
+        c.textChanged("why is the sky blue", in: ready)
+        await wait { !sorter.asked.isEmpty }
+        async let engine = c.engine(for: "why is the sky blue", in: ready)
+        c.textChanged("", in: ready)   // the box empties when you send
+        #expect(await engine == .chatgpt)
+        #expect(sorter.asked.count == 1, "it isn't looked at twice")
+        // And what's settled already needs no look at all.
+        c.textChanged("why is the sky green", in: ready)
         await wait { c.topic == .everyday }
-        #expect(c.engine(for: "why is the sky blue ", in: ready) == .chatgpt)
-        let slow = chooser(sorter, pause: .seconds(60))
-        slow.textChanged("draw a whale", in: ready)
-        slow.textChanged("draw a whale and a secret thing", in: ready)
-        #expect(slow.engine(for: "draw a whale and a secret thing", in: ready) == .chatgpt, "still clearly a picture")
-        slow.textChanged("the boiler is making a noise", in: ready)
-        #expect(slow.choice(in: ready).engine == .chatgpt, "the last choice stays on screen while you type")
-        #expect(slow.engine(for: "the boiler is making a noise", in: ready) == nil, "but it's worked out before it's sent")
+        #expect(await c.engine(for: "why is the sky green", in: ready) == .chatgpt)
+        #expect(sorter.asked.count == 2)
     }
 
-    @Test func sendingBeforeItsWorkedOutGoesToClaude() {
-        let c = chooser(Sorter(.everyday), pause: .seconds(60))
-        c.textChanged("why is the sky blue", in: ready)
-        #expect(c.engine(for: "why is the sky blue", in: ready) == .claude, "Claude was on screen")
+    @Test func aStuckModelDoesntHoldYourMessage() async {
+        let sorter = Sorter(.everyday)
+        sorter.takes = .seconds(60)
+        let c = ChatChooser(pause: .zero, patience: .milliseconds(30), warmUp: {}, sort: sorter.sort)
+        #expect(await c.engine(for: "why is the sky blue", in: ready) == .claude)
     }
 
-    @Test func yourPickHolds() {
+    @Test func yourPickHolds() async {
         let c = chooser(Sorter(nil))
         c.pick = .chatgpt
         c.textChanged("what's on my calendar", in: ready)
         #expect(c.choice(in: ready) == .init(engine: .chatgpt, reason: .yours))
-        #expect(c.engine(for: "what's on my calendar", in: ready) == .chatgpt)
+        #expect(await c.engine(for: "what's on my calendar", in: ready) == .chatgpt)
         c.pick = nil
         #expect(c.choice(in: ready).reason == .personal)
     }

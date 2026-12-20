@@ -58,14 +58,21 @@ final class ChatChooser {
 
     /// The text `topic` is for.
     @ObservationIgnored private var sortedText = ""
+    /// Waits for a pause in your typing, then looks.
     @ObservationIgnored private var work: Task<Void, Never>?
+    /// The look that's under way.
+    @ObservationIgnored private var look: (text: String, task: Task<ChatRouter.Topic?, Never>)?
     @ObservationIgnored private let pause: Duration
+    @ObservationIgnored private let patience: Duration
     @ObservationIgnored private let warmUp: @MainActor () -> Void
-    @ObservationIgnored let sort: @MainActor (String) async -> ChatRouter.Topic?
+    @ObservationIgnored private let sort: @MainActor (String) async -> ChatRouter.Topic?
 
-    init(pause: Duration = .milliseconds(300), warmUp: @escaping @MainActor () -> Void = { ChatRouter.warmUp() },
+    /// `patience`: how long a message waits for Apple's model. After that it's not sure, so it's Claude's.
+    init(pause: Duration = .milliseconds(300), patience: Duration = .seconds(6),
+         warmUp: @escaping @MainActor () -> Void = { ChatRouter.warmUp() },
          sort: @escaping @MainActor (String) async -> ChatRouter.Topic? = { await ChatRouter.topic(of: $0) }) {
         self.pause = pause
+        self.patience = patience
         self.warmUp = warmUp
         self.sort = sort
     }
@@ -84,25 +91,46 @@ final class ChatChooser {
             self.topic = topic
             sortedText = text
         }
-        guard !text.isEmpty else { return settle(nil) }
+        guard !text.isEmpty else { return settle(nil) }   // you sent it, or start over
+        if let look, look.text != text {
+            look.task.cancel()
+            self.look = nil
+        }
         if let clear = ChatRouter.clearTopic(text) { return settle(clear) }
-        // With ChatGPT out of the picture there's nothing to choose.
-        guard situation.isOn, situation.chatGPTReady else { return settle(nil) }
+        guard needsSorting(in: situation) else { return settle(nil) }
         if work == nil { warmUp() }
         work = Task {
             try? await Task.sleep(for: pause)
             guard !Task.isCancelled else { return }
-            let topic = await sort(text)
+            let topic = await topic(of: text)
             guard !Task.isCancelled else { return }
             settle(topic)
         }
     }
 
-    /// Who gets `text`, or nil when that has to be worked out first. It's ChatGPT only if you picked it, or if it was
-    /// on screen for exactly this text: what you typed since the last look could be personal.
-    func engine(for text: String, in situation: ChatRouter.Situation) -> ChatEngine? {
-        let engine = choice(in: situation).engine
-        return pick != nil || engine == .claude || sortedText == Self.clean(text) ? engine : nil
+    /// Who gets `text`, sorted to the end first: pressing Return quickly doesn't make it Claude's, and
+    /// nothing goes to ChatGPT that wasn't looked at as it was sent.
+    func engine(for text: String, in situation: ChatRouter.Situation) async -> ChatEngine {
+        if let pick { return pick }
+        let text = Self.clean(text)
+        guard needsSorting(in: situation) else { return .claude }
+        return ChatRouter.choose(sortedText == text ? topic : await topic(of: text), in: situation).engine
+    }
+
+    /// With ChatGPT out of the picture there's nothing to choose.
+    private func needsSorting(in situation: ChatRouter.Situation) -> Bool { situation.isOn && situation.chatGPTReady }
+
+    /// Looks once, however many ask.
+    private func topic(of text: String) async -> ChatRouter.Topic? {
+        if let look, look.text == text { return await look.task.value }
+        let task = Task { await sort(text) }
+        look = (text, task)
+        let limit = Task {
+            try? await Task.sleep(for: patience)
+            task.cancel()
+        }
+        defer { limit.cancel() }
+        return await task.value
     }
 
     private static func clean(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }

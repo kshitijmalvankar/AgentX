@@ -137,6 +137,8 @@ private struct MacChatHome: View {
     /// Set while the draft holds text carried over from claude.ai.
     @State private var carriedTaint: String?
     @State private var chooser = ChatChooser()
+    /// You pressed Return, and who answers is still being worked out (about a second).
+    @State private var isChoosing = false
 
     private var engine: ChatEngine { chooser.choice(in: model.chatSituation).engine }
 
@@ -163,8 +165,18 @@ private struct MacChatHome: View {
                 .frame(maxWidth: 640)
             }
             Composer(text: $draft, isWorking: false, recipient: engine.name, send: ask, stop: {}) {
-                EnginePicker(chooser: chooser, isEmpty: draft.isEmpty)
+                if isChoosing {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Choosing who answers…")
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                } else {
+                    EnginePicker(chooser: chooser, isEmpty: draft.isEmpty)
+                }
             }
+            .disabled(isChoosing)
             .frame(maxWidth: 640)
             // The suggestions are things to do on your Mac, so they're Claude's whoever is picked.
             FlowSuggestions(ask: { send($0, to: .claude) })
@@ -187,9 +199,11 @@ private struct MacChatHome: View {
     }
 
     private func ask(_ text: String) {
-        let situation = model.chatSituation
-        if let engine = chooser.engine(for: text, in: situation) { return send(text, to: engine) }
-        Task { send(text, to: ChatRouter.choose(await chooser.sort(text), in: situation).engine) }
+        isChoosing = true
+        Task {
+            send(text, to: await chooser.engine(for: text, in: model.chatSituation))
+            isChoosing = false
+        }
     }
 
     private func send(_ text: String, to engine: ChatEngine) {
