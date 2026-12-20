@@ -37,6 +37,18 @@ public struct ModelInfo: Codable, Sendable, Identifiable, Hashable {
     public var id: String { value }
 }
 
+extension [ModelInfo] {
+    /// The model for an id as Claude Code reports it. The list has "opus" (shown as "Opus 5.5") for the
+    /// newest one and full ids for older ones, and "claude-opus-5-5" also starts like "claude-opus-5",
+    /// so only a date or a "[1m]" may follow a match.
+    func model(_ reported: String) -> ModelInfo? {
+        if let exact = first(where: { $0.value == reported }) { return exact }
+        let id = reported.replacing(#/\[.*\]$/#, with: "").replacing(#/-\d{8}$/#, with: "")
+        return first { $0.value == id || "claude-" + $0.displayName.lowercased().replacing(#/[ .]/#, with: "-") == id }
+            ?? first { $0.value.replacing(#/-\d{8}$/#, with: "") == id }
+    }
+}
+
 /// Reasoning effort: how hard Claude thinks before answering (and how much plan it uses).
 public enum EffortOption: String, CaseIterable, Identifiable, Sendable {
     case low, medium, high, xhigh, max

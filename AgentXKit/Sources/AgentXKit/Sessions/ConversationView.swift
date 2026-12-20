@@ -178,7 +178,7 @@ struct ConversationView: View {
 
     private var modelLabel: String {
         guard let m = conversation.model else { return "Default" }
-        return model.models.first(where: { $0.value == m || m.hasPrefix($0.value) })?.displayName ?? m
+        return model.models.model(m)?.displayName ?? m
     }
 
     // MARK: Approvals
@@ -626,12 +626,12 @@ struct SessionControls: View {
     /// The chosen model, or the default entry when none is chosen.
     private var currentModel: ModelInfo? {
         let m = conversation.model ?? "default"
-        return models.first(where: { $0.value == m || m.hasPrefix($0.value) })
+        return models.model(m)
     }
 
     private var modelLabel: String {
         guard let m = conversation.model else { return "Default model" }
-        return models.first(where: { $0.value == m || m.hasPrefix($0.value) })?.displayName ?? m
+        return models.model(m)?.displayName ?? m
     }
 
     @ViewBuilder private func checked(_ on: Bool, _ title: String) -> some View {
