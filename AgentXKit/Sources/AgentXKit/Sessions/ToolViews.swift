@@ -29,7 +29,7 @@ struct ToolCallCard: View {
             } label: {
                 HStack(spacing: 8) {
                     status.frame(width: 16)
-                    (Text(activity.title).foregroundStyle(call.isError ? Color.red : Color.secondary)
+                    (Text(title(activity.title)).foregroundStyle(call.isError ? Color.red : Color.secondary)
                         + Text(activity.detail.isEmpty ? "" : "  \(activity.detail)").foregroundStyle(Color.secondary.opacity(0.7)))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -63,6 +63,12 @@ struct ToolCallCard: View {
             }
         }
         .padding(.horizontal, -8)   // line the text up with the reply text
+    }
+
+    /// Pictures take about half a minute, so say how it's going.
+    private func title(_ usual: String) -> String {
+        guard call.name == "MakePicture" else { return usual }
+        return !call.isFinished ? "Making a picture…" : call.isError ? "Couldn't make the picture" : usual
     }
 
     @ViewBuilder private var status: some View {

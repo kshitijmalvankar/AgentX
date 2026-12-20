@@ -18,8 +18,9 @@ public enum CodeSignature {
     /// Checks that `path` is signed by `team` with a valid Developer ID
     /// signature. Hashing a ~350 MB binary takes about a second, so the result
     /// is cached until the file changes (size, inode, modification time, and its
-    /// status-change time, which no program can set back).
-    static func verify(path: String, team: String = anthropicTeam, cache: UserDefaults = .standard) -> Status {
+    /// status-change time, which no program can set back). `slot` keeps apart
+    /// several programs of one team.
+    static func verify(path: String, team: String = anthropicTeam, slot: String? = nil, cache: UserDefaults = .standard) -> Status {
         var info = stat()
         guard stat(path, &info) == 0 else { return .missing }
         let fingerprint = [
@@ -29,7 +30,7 @@ public enum CodeSignature {
             "\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)",
         ].joined(separator: "|")
         // One entry per team, so checking Node doesn't push out Claude Code's.
-        let cacheKey = team == anthropicTeam ? "codeSignatureVerified" : "codeSignatureVerified.\(team)"
+        let cacheKey = (team == anthropicTeam ? "codeSignatureVerified" : "codeSignatureVerified.\(team)") + (slot.map { ".\($0)" } ?? "")
         if cache.string(forKey: cacheKey) == fingerprint { return .verified(team: team) }
 
         let status = check(path: path, requirement: "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\"")

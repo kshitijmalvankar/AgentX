@@ -63,6 +63,9 @@ struct MenuBarContent: View {
             if let usage = model.usage.usage {
                 UsageMeter(usage: usage, compact: true)
             }
+            if model.chatGPT.isSignedIn, let usage = model.chatGPT.usage {
+                UsageMeter(usage: usage, compact: true)
+            }
 
             let approvals = model.sessions.approvals
             if !approvals.isEmpty {

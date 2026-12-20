@@ -95,6 +95,7 @@ struct ComingSoonView: View {
 
 extension Date {
     var relative: String {
+        if abs(timeIntervalSinceNow) < 5 { return "now" }   // not "in 0 sec"
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .short
         return f.localizedString(for: self, relativeTo: .now)

@@ -432,6 +432,10 @@ private struct PlanCard: View {
                             if !account.isSignedIn {
                                 Button("Sign In…") { model.showLogin = true }.primaryButton().controlSize(.small)
                             }
+                            if model.chatGPT.isSignedIn {
+                                Text(([model.chatGPT.planLabel] + (model.chatGPT.usage?.windows.prefix(1).map { Format.percent($0.fraction) + " used" } ?? [])).joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                             Text("Agent SDK \(model.client.sdkVersion ?? "?")").font(.caption2).foregroundStyle(.tertiary)
                         }
                         Spacer(minLength: 0)

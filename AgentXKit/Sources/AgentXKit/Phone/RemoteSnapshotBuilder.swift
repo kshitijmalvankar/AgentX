@@ -63,19 +63,20 @@ enum RemoteSnapshotBuilder {
             }
             return c?.liveState?.label
         }
+        func label(_ engine: ChatEngine?) -> String? { engine == .chatgpt ? "ChatGPT" : nil }
         var result: [RemoteSnapshot.Conversation] = []
         var seen = Set<String>()
         let liveMac = store.conversations.values.filter { $0.kind == .assistant && $0.isLive }.sorted { $0.title < $1.title }
         for c in liveMac {
             seen.insert(c.id)
             if let sid = c.sessionId { seen.insert(sid) }
-            result.append(.init(id: phoneID(c), title: c.title, updated: Date(), state: state(c), isMac: true, project: nil))
+            result.append(.init(id: phoneID(c), title: c.title, updated: Date(), state: state(c), isMac: true, project: label(c.engine)))
         }
         for s in store.assistantSessions where !seen.contains(s.sessionId) {
             seen.insert(s.sessionId)
             let open = store.conversation(forSessionId: s.sessionId)
             result.append(.init(id: open.map(phoneID) ?? s.sessionId, title: s.title, updated: s.modifiedDate,
-                                state: state(open, sessionId: s.sessionId), isMac: true, project: nil))
+                                state: state(open, sessionId: s.sessionId), isMac: true, project: label(s.engine)))
         }
         result = Array(result.prefix(limit))
         var coding = store.liveConversations.filter { $0.kind == .coding }
@@ -132,6 +133,8 @@ enum RemoteSnapshotBuilder {
                 return .init(id: item.id, role: .tool, text: a.detail.isEmpty ? a.title : "\(a.title) · \(a.detail)")
             case .notice(let text, _):
                 return .init(id: item.id, role: .notice, text: text)
+            case .picture(_, let description):
+                return .init(id: item.id, role: .notice, text: "Picture, on your Mac" + (description.isEmpty ? "" : ": \(description.prefix(200))"))
             case .thinking, .result:
                 return nil
             }

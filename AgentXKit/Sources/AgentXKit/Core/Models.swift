@@ -77,6 +77,8 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Hashable {
     public var tag: String?
     public var createdAt: Double?
     public var archived: Bool?
+    /// Who answers in this chat (missing: Claude).
+    public var engine: ChatEngine?
     /// Set when AgentX is currently running this session.
     public var liveHandle: String?
     public var liveState: String?
@@ -85,6 +87,8 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Hashable {
     public var title: String { customTitle ?? summary }
     public var modifiedDate: Date { Date(timeIntervalSince1970: lastModified / 1000) }
     public var projectName: String { cwd.map { ($0 as NSString).lastPathComponent } ?? "Unknown project" }
+    /// Shown in Chats, not in Sessions.
+    public var isAssistant: Bool { engine == .chatgpt || cwd == AssistantWorkspace.path }
 }
 
 /// Live state of a session AgentX is driving.

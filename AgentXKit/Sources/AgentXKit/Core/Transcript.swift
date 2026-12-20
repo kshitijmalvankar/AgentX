@@ -25,6 +25,8 @@ public enum TranscriptKind: Sendable, Equatable {
     case assistant(String)
     case thinking(String)
     case tool(ToolCall)
+    /// A picture ChatGPT made, in a file on this Mac.
+    case picture(path: String, description: String)
     case notice(String, isError: Bool)
     case result(RunSummary)
 }
@@ -32,6 +34,10 @@ public enum TranscriptKind: Sendable, Equatable {
 public struct TranscriptItem: Identifiable, Sendable, Equatable {
     public let id: String
     public var kind: TranscriptKind
+    /// Who it came from, when it isn't Claude.
+    public var engine: ChatEngine?
+    /// Your own message.
+    var isYours: Bool { if case .user = kind { true } else { false } }
 }
 
 /// Builds a flat list of transcript items from Claude Code messages.
@@ -42,6 +48,8 @@ public struct TranscriptItem: Identifiable, Sendable, Equatable {
 public struct TranscriptBuilder: Sendable {
     public private(set) var items: [TranscriptItem] = []
     private var toolIndex: [String: Int] = [:]
+    /// Who the message being added came from.
+    private var engine: ChatEngine?
 
     public init() {}
 
@@ -52,6 +60,8 @@ public struct TranscriptBuilder: Sendable {
     public mutating func add(_ message: JSONValue, live: Bool = false) {
         if let parent = message["parent_tool_use_id"], !parent.isNull { return }
         let uuid = message["uuid"]?.string ?? UUID().uuidString
+        engine = message["engine"]?.string.flatMap(ChatEngine.init)
+        defer { engine = nil }
 
         switch message["type"]?.string {
         case "assistant":
@@ -73,6 +83,8 @@ public struct TranscriptBuilder: Sendable {
         case "system":
             if message["subtype"]?.string == "compact_boundary" {
                 items.append(TranscriptItem(id: uuid, kind: .notice("Conversation compacted", isError: false)))
+            } else if message["subtype"]?.string == "notice", let text = message["text"]?.string {
+                items.append(TranscriptItem(id: uuid, kind: .notice(text, isError: false)))
             }
         default:
             break
@@ -118,6 +130,8 @@ public struct TranscriptBuilder: Sendable {
                 append(.tool(call), id: id)
             case "tool_result":
                 attachResult(block)
+            case "picture":
+                if let path = block["path"]?.string { append(.picture(path: path, description: block["description"]?.string ?? ""), id: id) }
             case "image":
                 append(role == "assistant" ? .assistant("[image]") : .user("[image]"), id: id)
             default:
@@ -157,7 +171,7 @@ public struct TranscriptBuilder: Sendable {
     private mutating func append(_ kind: TranscriptKind, id: String) {
         // History can repeat a uuid across content splits; keep ids unique.
         let uniqueID = items.contains(where: { $0.id == id }) ? id + "-" + UUID().uuidString.prefix(6) : id
-        items.append(TranscriptItem(id: uniqueID, kind: kind))
+        items.append(TranscriptItem(id: uniqueID, kind: kind, engine: engine))
     }
 
     /// Tool results can be huge (a whole file, a long log). Keep the start in

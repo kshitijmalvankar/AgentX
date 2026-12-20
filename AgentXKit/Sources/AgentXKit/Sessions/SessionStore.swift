@@ -133,6 +133,10 @@ public final class SessionStore {
     @ObservationIgnored var onInterrupted: ((Conversation) -> Void)?
     /// Set when sessions mustn't start (e.g. the Claude Code binary failed its signature check).
     public var startBlockedReason: String?
+    /// Why a ChatGPT chat can't start (not installed, not signed in), or nil.
+    @ObservationIgnored var chatGPTBlockedReason: (() async -> String?)?
+    /// Where ChatGPT chats are kept (a temporary folder in tests).
+    @ObservationIgnored var chatGPTFiles = ChatGPTFiles.standard
 
     init(client: AgentClient) {
         self.client = client
@@ -141,10 +145,10 @@ public final class SessionStore {
     // MARK: Derived
 
     /// Claude Code sessions in your projects (assistant conversations excluded).
-    public var codingSessions: [SessionSummary] { sessions.filter { $0.cwd != AssistantWorkspace.path } }
+    public var codingSessions: [SessionSummary] { sessions.filter { !$0.isAssistant } }
 
-    /// Past assistant conversations, newest first.
-    public var assistantSessions: [SessionSummary] { sessions.filter { $0.cwd == AssistantWorkspace.path } }
+    /// Past assistant conversations and ChatGPT chats, newest first.
+    public var assistantSessions: [SessionSummary] { sessions.filter(\.isAssistant) }
 
     public var selectedAssistantConversation: Conversation? {
         guard let key = assistantSelectedKey else { return nil }
@@ -323,8 +327,8 @@ public final class SessionStore {
         if let existing = conversations[summary.sessionId] ?? conversation(forSessionId: summary.sessionId) {
             return existing
         }
-        let kind: ConversationKind = summary.cwd == AssistantWorkspace.path ? .assistant : .coding
-        let c = Conversation(id: summary.sessionId, kind: kind, sessionId: summary.sessionId, cwd: summary.cwd ?? NSHomeDirectory(), title: summary.title)
+        let kind: ConversationKind = summary.isAssistant ? .assistant : .coding
+        let c = Conversation(id: summary.sessionId, kind: kind, engine: summary.engine ?? .claude, sessionId: summary.sessionId, cwd: summary.cwd ?? NSHomeDirectory(), title: summary.title)
         c.gitBranch = summary.gitBranch
         c.lastModified = summary.modifiedDate
         conversations[c.id] = c
@@ -337,7 +341,7 @@ public final class SessionStore {
         c.isLoadingHistory = true
         defer { c.isLoadingHistory = false }
         do {
-            let messages = try await client.call("sessions.messages", ["sessionId": .string(sessionId), "dir": .string(c.cwd)]).array ?? []
+            let messages = try await client.call("sessions.messages", ["sessionId": .string(sessionId), "dir": .string(c.cwd), "engine": .string(c.engine.rawValue)]).array ?? []
             c.loadHistory(messages)
         } catch {
             c.error = "Couldn't load history: \(error.localizedDescription)"
@@ -352,14 +356,14 @@ public final class SessionStore {
         do {
             if !c.hasLiveItems, c.historyLoaded, c.historyCount > 0, let last = c.lastHistoryUUID {
                 let tail = try await client.call("sessions.messages", [
-                    "sessionId": .string(sessionId), "dir": .string(c.cwd), "offset": .number(Double(c.historyCount - 1)),
+                    "sessionId": .string(sessionId), "dir": .string(c.cwd), "engine": .string(c.engine.rawValue), "offset": .number(Double(c.historyCount - 1)),
                 ]).array ?? []
                 if tail.first?["uuid"]?.string == last {
                     c.appendHistory(Array(tail.dropFirst()))
                     return
                 }
             }
-            let messages = try await client.call("sessions.messages", ["sessionId": .string(sessionId), "dir": .string(c.cwd)]).array ?? []
+            let messages = try await client.call("sessions.messages", ["sessionId": .string(sessionId), "dir": .string(c.cwd), "engine": .string(c.engine.rawValue)]).array ?? []
             c.replaceHistory(messages)
         } catch {
             c.error = "Couldn't reload history: \(error.localizedDescription)"
@@ -436,11 +440,11 @@ public final class SessionStore {
     /// Start a new assistant conversation (Mac tools on). `taint` starts it as
     /// having read untrusted content (e.g. text carried over from claude.ai).
     @discardableResult
-    public func startAssistant(prompt: String, taint: String? = nil, images: [JSONValue] = []) async -> Conversation {
+    public func startAssistant(prompt: String, engine: ChatEngine = .claude, taint: String? = nil, images: [JSONValue] = []) async -> Conversation {
         AssistantWorkspace.prepare()
         let typed = ScreenContext.split(prompt).typed
         let title = typed.isEmpty ? ScreenContext.displayText(prompt) : typed
-        let c = Conversation(id: "new-\(UUID().uuidString)", kind: .assistant, sessionId: nil,
+        let c = Conversation(id: "new-\(UUID().uuidString)", kind: .assistant, engine: engine, sessionId: nil,
                              cwd: AssistantWorkspace.path, title: String(title.prefix(80)))
         c.taint = taint
         c.historyLoaded = true
@@ -482,26 +486,14 @@ public final class SessionStore {
                                                        "images": .array(images), "taint": .optional(taint)])
                 c.liveState = .running
             } else {
-                await beforeStart?()
-                if let blocked = startBlockedReason { throw AgentError.remote(blocked) }
                 c.liveState = .starting
-                let result = try await client.call("session.start", [
-                    "kind": .string(c.kind.rawValue),
-                    "unattended": .bool(c.automationRunID != nil),
-                    // Keeps a conversation that already read untrusted content marked after its process restarts.
-                    "taint": .optional(c.taint),
-                    "appendSystemPrompt": systemPromptAddition(for: c),
-                    "allowedTools": c.extraAllowedTools.isEmpty ? .null : .array(c.extraAllowedTools.map(JSONValue.string)),
-                    "cwd": .string(c.cwd),
-                    "prompt": .string(text),
-                    "images": .array(images),
-                    "resume": .optional(c.sessionId),
-                    "model": .optional(c.model),
-                    "permissionMode": .string(c.permissionMode.rawValue),
-                    "effort": .optional(c.effort?.rawValue),
-                    "ultracode": .bool(c.ultracode),
-                    "task": c.taskGoal.map { .object(["goal": .string($0)]) } ?? .null,
-                ])
+                if c.engine == .chatgpt {
+                    if let blocked = await chatGPTBlockedReason?() { throw AgentError.remote(blocked) }
+                } else {
+                    await beforeStart?()
+                    if let blocked = startBlockedReason { throw AgentError.remote(blocked) }
+                }
+                let result = try await client.call("session.start", startParameters(for: c, text: text, images: images))
                 c.liveHandle = result["handle"]?.string
                 c.liveState = .running
             }
@@ -509,6 +501,32 @@ public final class SessionStore {
             c.liveState = c.liveHandle == nil ? nil : c.liveState
             c.error = error.localizedDescription
         }
+    }
+
+    /// What a new process for `c` starts with. ChatGPT gets the message and the model settings,
+    /// never the assistant's instructions, your memories or Library, or a folder on this Mac.
+    func startParameters(for c: Conversation, text: String, images: [JSONValue] = []) -> JSONValue {
+        if c.engine == .chatgpt {
+            return ["engine": .string(c.engine.rawValue), "prompt": .string(text), "images": .array(images),
+                    "resume": .optional(c.sessionId), "model": .optional(c.model), "effort": .optional(c.effort?.rawValue)]
+        }
+        return [
+            "kind": .string(c.kind.rawValue),
+            "unattended": .bool(c.automationRunID != nil),
+            // Keeps a conversation that already read untrusted content marked after its process restarts.
+            "taint": .optional(c.taint),
+            "appendSystemPrompt": systemPromptAddition(for: c),
+            "allowedTools": c.extraAllowedTools.isEmpty ? .null : .array(c.extraAllowedTools.map(JSONValue.string)),
+            "cwd": .string(c.cwd),
+            "prompt": .string(text),
+            "images": .array(images),
+            "resume": .optional(c.sessionId),
+            "model": .optional(c.model),
+            "permissionMode": .string(c.permissionMode.rawValue),
+            "effort": .optional(c.effort?.rawValue),
+            "ultracode": .bool(c.ultracode),
+            "task": c.taskGoal.map { .object(["goal": .string($0)]) } ?? .null,
+        ]
     }
 
     private func systemPromptAddition(for c: Conversation) -> JSONValue {
@@ -583,8 +601,11 @@ public final class SessionStore {
             for _ in 0..<50 where c.isLive { try? await Task.sleep(for: .milliseconds(100)) }
         }
         if let sessionId {
-            let files = SessionFiles.locate(sessionId, in: projectsDirectory)
-            guard !files.isEmpty else { throw ToolError("Couldn't find this conversation's files in ~/.claude/projects.") }
+            let isChatGPT = (c?.engine ?? sessions.first { $0.sessionId == sessionId }?.engine) == .chatgpt
+            let files = isChatGPT ? chatGPTFiles.locate(sessionId) : SessionFiles.locate(sessionId, in: projectsDirectory)
+            guard !files.isEmpty else {
+                throw ToolError("Couldn't find this conversation's files in \(isChatGPT ? "AgentX's ChatGPT folder" : "~/.claude/projects").")
+            }
             for url in files { try moveToTrash(url) }
             sessions.removeAll { $0.sessionId == sessionId }
         }

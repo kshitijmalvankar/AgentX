@@ -115,6 +115,7 @@ private struct AccountSettings: View {
                     Button("Reload") { Task { await model.reloadAccount() } }
                 }
             }
+            ChatGPTAccountSection()
             Section {
                 Text("AgentX uses the Claude Code login on this Mac and never stores credentials itself. Builds shared with other people will need their own Anthropic API key for the native chat, per Anthropic's Agent SDK terms; the Terminal tab always works with their own Claude login.")
                     .font(.caption)

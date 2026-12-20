@@ -16,6 +16,8 @@ public struct UsageWindow: Sendable, Equatable, Identifiable {
         let time = resetsAt.formatted(.dateTime.hour().minute())
         if cal.isDateInToday(resetsAt) { return "resets \(time)" }
         if cal.isDateInTomorrow(resetsAt) { return "resets tomorrow \(time)" }
+        // A weekday is only clear within the week.
+        if resetsAt.timeIntervalSinceNow > 6 * 86_400 { return "resets \(resetsAt.formatted(.dateTime.day().month(.abbreviated)))" }
         return "resets \(resetsAt.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
     }
 }

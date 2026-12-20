@@ -38,6 +38,8 @@ public final class Conversation: Identifiable {
     /// Stable key: the session id for existing sessions, "new-<uuid>" for new ones.
     public let id: String
     public let kind: ConversationKind
+    /// Who answers here.
+    public let engine: ChatEngine
     public var sessionId: String?
     public var cwd: String
     public var title: String
@@ -115,9 +117,10 @@ public final class Conversation: Identifiable {
     public var isWorking: Bool { liveState == .running || liveState == .starting || liveState == .waiting }
     public var projectName: String { (cwd as NSString).lastPathComponent }
 
-    init(id: String, kind: ConversationKind = .coding, sessionId: String?, cwd: String, title: String) {
+    init(id: String, kind: ConversationKind = .coding, engine: ChatEngine = .claude, sessionId: String?, cwd: String, title: String) {
         self.id = id
         self.kind = kind
+        self.engine = engine
         self.sessionId = sessionId
         self.cwd = cwd
         self.title = title

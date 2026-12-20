@@ -1,0 +1,174 @@
+import QuickLook
+import SwiftUI
+
+/// Settings → Account → ChatGPT.
+struct ChatGPTAccountSection: View {
+    @Environment(AppModel.self) private var model
+
+    private var store: ChatGPTStore { model.chatGPT }
+
+    var body: some View {
+        Section {
+            switch store.setup {
+            case .checking:
+                LabeledContent("Codex") { ProgressView().controlSize(.small) }
+            case .missing:
+                LabeledContent("Codex", value: "Not installed")
+                Text("ChatGPT answers through Codex, OpenAI's own program. Install it in Terminal with this command, then check again:")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Text("npm install -g @openai/codex").font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                    Spacer()
+                    Button("Check Again") { store.check() }
+                }
+            case .untrusted(let path, let why):
+                Label("The Codex at \(path.abbreviatingHome) isn't the program OpenAI signed, so AgentX won't run it (\(why)).", systemImage: "exclamationmark.shield")
+                    .foregroundStyle(.orange)
+                Button("Check Again") { store.check() }
+            case .ready:
+                account
+            }
+            if let error = store.error { Text(error).font(.callout).foregroundStyle(.red) }
+        } header: {
+            Text("ChatGPT")
+        } footer: {
+            Text("ChatGPT sees only what you write to it in a ChatGPT chat, and today's date. It can search the web and make pictures. It can't see or use your Mac, files, Library or memories. Codex keeps your sign-in in the Keychain; AgentX never sees it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .task { await store.refreshIfNeeded() }
+    }
+
+    @ViewBuilder private var account: some View {
+        if store.isSignedIn {
+            LabeledContent("Plan", value: store.planLabel)
+            if let email = store.email { LabeledContent("Email", value: email) }
+            if let usage = store.usage, !usage.windows.isEmpty { UsageMeter(usage: usage) }
+            HStack {
+                Button("Sign Out") { Task { await store.signOut() } }
+                Button("Reload") { Task { await store.refresh() } }
+                if store.isLoading { ProgressView().controlSize(.small) }
+            }
+        } else if store.isSigningIn {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Finish signing in on OpenAI's page in your browser.")
+                Spacer()
+                Button("Cancel") { Task { await store.cancelSignIn() } }
+            }
+        } else {
+            HStack {
+                Text("Use your ChatGPT plan in Chats, next to Claude.")
+                Spacer()
+                Button("Sign In with ChatGPT…") { Task { await store.signIn() } }
+            }
+        }
+    }
+}
+
+/// The small name above what ChatGPT wrote, so you always know what came from OpenAI.
+struct EngineMark: View {
+    let engine: ChatEngine
+
+    var body: some View {
+        Text(engine.name)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A picture ChatGPT made: click to see it large, save it, or copy it.
+struct PictureView: View {
+    let path: String
+    let description: String
+    @State private var image: NSImage?
+    @State private var missing = false
+    @State private var preview: URL?
+    @State private var copied = false
+
+    private var url: URL? { ChatGPTFiles.standard.picture(at: path) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let image {
+                Button { preview = url } label: {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(.rect(cornerRadius: Radius.field))
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: 420, maxHeight: 420, alignment: .leading)
+                .help("Show it larger")
+                .accessibilityLabel(description.isEmpty ? "Picture made by ChatGPT" : description)
+                HStack(spacing: 12) {
+                    Button("Save…", systemImage: "square.and.arrow.down", action: save)
+                    Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc", action: copy)
+                }
+                .buttonStyle(.borderless)
+                .font(.callout)
+            } else if missing {
+                Label("This picture isn't on this Mac any more.", systemImage: "photo.badge.exclamationmark")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                RoundedRectangle(cornerRadius: Radius.field).fill(.quaternary).frame(width: 420, height: 420)
+            }
+        }
+        .quickLookPreview($preview)
+        .task(id: path) {
+            let loaded = await Self.load(url)
+            image = loaded.map { NSImage(cgImage: $0.image, size: .zero) }
+            missing = loaded == nil
+        }
+    }
+
+    private struct Loaded: @unchecked Sendable { let image: CGImage }
+
+    /// Small enough for the chat (the file can be several megabytes), read off the main thread.
+    private static func load(_ url: URL?) async -> Loaded? {
+        guard let url else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1000,
+                                            kCGImageSourceCreateThumbnailWithTransform: true]
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            return Loaded(image: image)
+        }.value
+    }
+
+    private func copy() {
+        guard let url, let full = NSImage(contentsOf: url) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([full])
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
+    }
+
+    private func save() {
+        guard let url else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = Self.fileName(for: description) + "." + url.pathExtension
+        panel.canCreateDirectories = true
+        panel.begin { answer in
+            guard answer == .OK, let target = panel.url else { return }
+            do {
+                try Data(contentsOf: url).write(to: target)
+            } catch {
+                NSAlert(error: error).runModal()
+            }
+        }
+    }
+
+    /// "A small, charming watercolor of a fox sitting and reading" → "A small charming watercolor of a fox".
+    static func fileName(for description: String) -> String {
+        let words = description.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'-")).inverted).filter { !$0.isEmpty }
+        let name = words.prefix(7).joined(separator: " ")
+        return name.isEmpty ? "ChatGPT picture" : String(name.prefix(60))
+    }
+}

@@ -13,6 +13,9 @@ struct ConversationView: View {
     /// The Plan tab shows only once Claude has proposed one.
     private var tabs: [Tab] { conversation.latestPlan == nil ? [.chat, .terminal] : Tab.allCases }
 
+    /// ChatGPT chats have no terminal, phone sync or long tasks: those are Claude Code's.
+    private var isChatGPT: Bool { conversation.engine == .chatgpt }
+
     @State private var tab: Tab = .chat
     @State private var draft = ""
     @State private var showTaskSheet = false
@@ -35,7 +38,7 @@ struct ConversationView: View {
                 if let terminal, terminal.isRunning {
                     TerminalHostedNote(phoneSync: terminal.remoteControl) { tab = .terminal }
                 } else {
-                    Composer(text: $draft, isWorking: conversation.isWorking,
+                    Composer(text: $draft, isWorking: conversation.isWorking, recipient: conversation.engine.name,
                              send: { text in Task { await store.send(text, in: conversation) } },
                              stop: { Task { await store.interrupt(conversation) } }) {
                         SessionControls(conversation: conversation)
@@ -49,7 +52,7 @@ struct ConversationView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(conversation.title)
-        .navigationSubtitle(conversation.kind == .assistant ? "On this Mac" : conversation.cwd.abbreviatingHome)
+        .navigationSubtitle(isChatGPT ? "ChatGPT" : conversation.kind == .assistant ? "On this Mac" : conversation.cwd.abbreviatingHome)
         .sheet(isPresented: $showTaskSheet) { TaskSheet(conversation: conversation) }
     }
 
@@ -79,38 +82,25 @@ struct ConversationView: View {
             if let taint = conversation.taint { TaintBadge(reason: taint) }
             if let state = conversation.liveState { StateBadge(state: state) }
 
-            Button {
-                if phoneSyncOn { tab = .terminal } else { startPhoneSync() }
-            } label: {
-                Image(systemName: phoneSyncOn ? "iphone.radiowaves.left.and.right" : "iphone")
-                    .foregroundStyle(phoneSyncOn ? Color.green : Color.secondary)
-            }
-            .buttonStyle(.borderless)
-            .help(phoneSyncOn ? "Phone sync is on: open the Claude app on your phone, then Code."
-                              : conversation.kind == .assistant
-                                ? "Continue on phone: run this conversation with Remote Control so you can keep going from the Claude app (Code). On your phone it's a plain Claude Code session: AgentX's Mac tools stay on the Mac."
-                                : "Continue on phone: run this session with Remote Control so you can keep going from the Claude app.")
-
-            Picker("View", selection: $tab) {
-                ForEach(tabs) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
+            if !isChatGPT { claudeCodeControls }
 
             Menu {
                 if conversation.kind == .assistant {
-                    Button("Continue in claude.ai", systemImage: "cloud") { model.continueInClaudeAI(conversation) }
-                        .help("Copy this conversation and open a new claude.ai chat to paste it into (claude.ai can't act on your Mac).")
+                    if !isChatGPT {
+                        Button("Continue in claude.ai", systemImage: "cloud") { model.continueInClaudeAI(conversation) }
+                            .help("Copy this conversation and open a new claude.ai chat to paste it into (claude.ai can't act on your Mac).")
+                    }
                     Button("Move to Trash…", systemImage: "trash", role: .destructive) {
                         model.pendingTrash = (conversation.sessionId ?? conversation.id, conversation.title)
                     }
                 }
-                Button("Keep Going Until Done…", systemImage: "checklist") { showTaskSheet = true }
-                    .disabled(conversation.isWorking || hasActiveTask || phoneSyncOn)
-                    .help("Let Claude work on this until it's finished, checking in only when it needs you")
-                Button(phoneSyncOn ? "Show Phone Sync" : "Continue on Phone", systemImage: "iphone") {
-                    if phoneSyncOn { tab = .terminal } else { startPhoneSync() }
+                if !isChatGPT {
+                    Button("Keep Going Until Done…", systemImage: "checklist") { showTaskSheet = true }
+                        .disabled(conversation.isWorking || hasActiveTask || phoneSyncOn)
+                        .help("Let Claude work on this until it's finished, checking in only when it needs you")
+                    Button(phoneSyncOn ? "Show Phone Sync" : "Continue on Phone", systemImage: "iphone") {
+                        if phoneSyncOn { tab = .terminal } else { startPhoneSync() }
+                    }
                 }
                 if conversation.isLive {
                     Divider()
@@ -124,10 +114,32 @@ struct ConversationView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("Phone sync, end session and more")
+            .help(isChatGPT ? "Move to Trash, end session" : "Phone sync, end session and more")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+
+    /// Phone sync, and the plan and terminal tabs.
+    @ViewBuilder private var claudeCodeControls: some View {
+        Button {
+            if phoneSyncOn { tab = .terminal } else { startPhoneSync() }
+        } label: {
+            Image(systemName: phoneSyncOn ? "iphone.radiowaves.left.and.right" : "iphone")
+                .foregroundStyle(phoneSyncOn ? Color.green : Color.secondary)
+        }
+        .buttonStyle(.borderless)
+        .help(phoneSyncOn ? "Phone sync is on: open the Claude app on your phone, then Code."
+                          : conversation.kind == .assistant
+                            ? "Continue on phone: run this conversation with Remote Control so you can keep going from the Claude app (Code). On your phone it's a plain Claude Code session: AgentX's Mac tools stay on the Mac."
+                            : "Continue on phone: run this session with Remote Control so you can keep going from the Claude app.")
+
+        Picker("View", selection: $tab) {
+            ForEach(tabs) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
     }
 
     @ViewBuilder private func checked(_ on: Bool, _ title: String) -> some View {
@@ -136,6 +148,7 @@ struct ConversationView: View {
 
     /// "AgentX · main · Opus": project, branch (not a detached HEAD), and any non-default settings.
     private var subtitle: String {
+        if isChatGPT { return "Can search the web and make pictures. Can't see or use your Mac." }
         if conversation.kind == .assistant {
             let parts = ["On this Mac · Calendar, files, apps, Mail and more"] + (conversation.model != nil ? [modelLabel] : [])
             return parts.joined(separator: " · ")
@@ -205,10 +218,12 @@ struct TranscriptView: View {
                     let items = conversation.items
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         // Finished rows don't change: skip re-rendering them (Markdown is costly).
-                        TranscriptRow(item: item, cwd: conversation.cwd)
-                            .equatable()
-                            .arrives(distance: 8, enabled: settledFor == conversation.id && index >= settledCount)
-                            .padding(.top, index == 0 ? 0 : Self.gap(after: items[index - 1].kind, before: item.kind))
+                        VStack(alignment: .leading, spacing: 6) {
+                            if Self.isFirst(item, after: index == 0 ? nil : items[index - 1]) { EngineMark(engine: item.engine ?? .claude) }
+                            TranscriptRow(item: item, cwd: conversation.cwd).equatable()
+                        }
+                        .arrives(distance: 8, enabled: settledFor == conversation.id && index >= settledCount)
+                        .padding(.top, index == 0 ? 0 : Self.gap(after: items[index - 1].kind, before: item.kind))
                     }
                     // Streaming text redraws only this part of the transcript.
                     LiveTail(conversation: conversation, proxy: proxy)
@@ -246,6 +261,12 @@ struct TranscriptView: View {
     private func settle() {
         settledFor = conversation.id
         settledCount = conversation.isLoadingHistory ? Int.max : conversation.items.count
+    }
+
+    /// ChatGPT's name goes above the first thing it did after your message.
+    static func isFirst(_ item: TranscriptItem, after previous: TranscriptItem?) -> Bool {
+        guard item.engine == .chatgpt, !item.isYours else { return false }
+        return previous?.engine != .chatgpt || previous?.isYours == true
     }
 
     static func gap(after previous: TranscriptKind, before item: TranscriptKind) -> CGFloat {
@@ -295,6 +316,9 @@ private struct LiveTail: View {
     var body: some View {
         Group {
             if !conversation.draftText.isEmpty {
+                if conversation.engine == .chatgpt, conversation.items.last?.isYours == true {
+                    EngineMark(engine: .chatgpt).padding(.top, 22).padding(.bottom, -6)
+                }
                 Text(conversation.draftText)
                     .font(.system(size: 14))
                     .lineSpacing(4)
@@ -325,6 +349,8 @@ struct TranscriptRow: View, Equatable {
             ThinkingRow(text: text)
         case .tool(let call):
             ToolCallCard(call: call, cwd: cwd)
+        case .picture(let path, let description):
+            PictureView(path: path, description: description)
         case .notice(let text, let isError):
             Text(text)
                 .font(.caption)
@@ -453,6 +479,8 @@ private struct ResultFooter: View {
 struct Composer<Controls: View>: View {
     @Binding var text: String
     let isWorking: Bool
+    /// Whose name the empty field shows.
+    var recipient = "Claude"
     let send: (String) -> Void
     let stop: () -> Void
     /// A row under the field (the model and mode menus for sessions).
@@ -475,7 +503,7 @@ struct Composer<Controls: View>: View {
 
     private var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField(isWorking ? "Send a follow-up…" : "Message Claude", text: $text, axis: .vertical)
+            TextField(isWorking ? "Send a follow-up…" : "Message \(recipient)", text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .lineLimit(1...10)
@@ -495,7 +523,7 @@ struct Composer<Controls: View>: View {
                     .labelStyle(.iconOnly)
                     .secondaryButton()
                     .controlSize(.large)
-                    .help("Interrupt Claude (⌘.)")
+                    .help("Stop \(recipient) (⌘.)")
                     .keyboardShortcut(".", modifiers: .command)
             }
             Button("Send", systemImage: "arrow.up", action: submit)
@@ -517,8 +545,8 @@ struct Composer<Controls: View>: View {
 }
 
 extension Composer where Controls == EmptyView {
-    init(text: Binding<String>, isWorking: Bool, send: @escaping (String) -> Void, stop: @escaping () -> Void) {
-        self.init(text: text, isWorking: isWorking, send: send, stop: stop) { EmptyView() }
+    init(text: Binding<String>, isWorking: Bool, recipient: String = "Claude", send: @escaping (String) -> Void, stop: @escaping () -> Void) {
+        self.init(text: text, isWorking: isWorking, recipient: recipient, send: send, stop: stop) { EmptyView() }
     }
 }
 
@@ -529,6 +557,7 @@ struct SessionControls: View {
     let conversation: Conversation
 
     private var store: SessionStore { model.sessions }
+    private var models: [ModelInfo] { conversation.engine == .chatgpt ? model.chatGPT.models : model.models }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -536,7 +565,7 @@ struct SessionControls: View {
                 Button { Task { await store.setModel(nil, for: conversation) } } label: {
                     checked(conversation.model == nil, "Default")
                 }
-                ForEach(model.models) { m in
+                ForEach(models) { m in
                     Button { Task { await store.setModel(m.value, for: conversation) } } label: {
                         checked(conversation.model == m.value, m.displayName)
                     }
@@ -572,7 +601,7 @@ struct SessionControls: View {
             } label: {
                 Label(conversation.effort.map { "Effort: \($0.label)" } ?? "Default effort", systemImage: "gauge.with.dots.needle.50percent")
             }
-            .help("How hard Claude thinks. Higher effort uses more of your plan.")
+            .help("How hard \(conversation.engine.name) thinks. Higher effort uses more of your plan.")
 
             if conversation.kind == .coding {
                 Toggle(isOn: Binding(get: { conversation.ultracode },
@@ -597,12 +626,12 @@ struct SessionControls: View {
     /// The chosen model, or the default entry when none is chosen.
     private var currentModel: ModelInfo? {
         let m = conversation.model ?? "default"
-        return model.models.first(where: { $0.value == m || m.hasPrefix($0.value) })
+        return models.first(where: { $0.value == m || m.hasPrefix($0.value) })
     }
 
     private var modelLabel: String {
         guard let m = conversation.model else { return "Default model" }
-        return model.models.first(where: { $0.value == m || m.hasPrefix($0.value) })?.displayName ?? m
+        return models.first(where: { $0.value == m || m.hasPrefix($0.value) })?.displayName ?? m
     }
 
     @ViewBuilder private func checked(_ on: Bool, _ title: String) -> some View {

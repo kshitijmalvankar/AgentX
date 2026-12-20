@@ -78,6 +78,8 @@ public final class AppModel {
     let triggers = TriggerEngine()
     /// Your Claude plan's usage (session and weekly limits).
     public let usage: UsageStore
+    /// Your ChatGPT account, for ChatGPT chats next to Claude's.
+    public let chatGPT: ChatGPTStore
     /// What Claude and AgentX did that changed something, and every security decision.
     public let activity: ActivityLog
     /// Today's events and reminders (the dashboard's Today card).
@@ -162,9 +164,11 @@ public final class AppModel {
         self.tasks = tasks
         sessions = SessionStore(client: client)
         usage = UsageStore(client: client)
+        chatGPT = ChatGPTStore(client: client)
         taskRunner = TaskRunner(store: tasks, sessions: sessions)
         client.notificationHandler = { [weak self] method, params in
             if method == "activity" { self?.recordActivity(params); return }
+            if method.hasPrefix("chatgpt.") { self?.chatGPT.handleNotification(method, params: params); return }
             self?.sessions.handleNotification(method, params: params)
             if method == "session.state" || method == "session.ended" { self?.widgetWriter?.setNeedsWrite() }
         }
@@ -187,6 +191,7 @@ public final class AppModel {
         triggers.github = github
         automations.planUsage = { [weak self] in self?.usage.usage?.highest }
         sessions.onTurnFinished = { [weak self] c, result in
+            guard c.engine == .claude else { return }
             self?.automations.turnFinished(c, result: result)
             self?.usage.refreshSoon()
             self?.taskRunner.turnFinished(c, result: result)
@@ -233,6 +238,7 @@ public final class AppModel {
         }
         sessions.titleOverride = { LocalTitles.shared[$0] }
         sessions.beforeStart = { [weak self] in await self?.securityReady?.value }
+        sessions.chatGPTBlockedReason = { [weak self] in await self?.chatGPT.blockedReason() }
         automations.onRunUpdate = { [weak self] run in
             let action = run.status == .running ? "started" : run.status.rawValue
             self?.activity.record(.automation, action, detail: run.summary ?? run.automationName, origin: run.automationName, sessionId: run.sessionId)
@@ -269,6 +275,7 @@ public final class AppModel {
         securityReady = Task { await configureSecurity() }
         // These are independent: run them side by side.
         sessions.startWatching()
+        await chatGPT.start()   // quick: where its chats are, for the list below
         async let tools: Void = registerMacTools()
         async let list: Void = sessions.refresh()
         async let acct: Void = reloadAccount()   // also brings the first usage reading
@@ -288,6 +295,7 @@ public final class AppModel {
         await client.restart()
         await client.waitUntilReady()
         securityReady = Task { await configureSecurity() }
+        await chatGPT.start()
         await registerMacTools()
         await sessions.refresh()
         await reloadAccount()
@@ -359,16 +367,16 @@ public final class AppModel {
         _ = try? await client.call("tools.register", ["tools": MacToolbox.definitions])
     }
 
-    /// Ask the assistant something (the Mac side of Chats and the launcher).
+    /// Ask the assistant something (the Mac side of Chats and the launcher), or ChatGPT.
     /// `taint` starts a new conversation as having read untrusted content.
     @discardableResult
-    public func askAssistant(_ prompt: String, in conversation: Conversation? = nil, taint: String? = nil,
+    public func askAssistant(_ prompt: String, in conversation: Conversation? = nil, engine: ChatEngine = .claude, taint: String? = nil,
                              images: [JSONValue] = []) async -> Conversation {
         if let conversation {
             await sessions.send(prompt, in: conversation, images: images, taint: taint)
             return conversation
         }
-        return await sessions.startAssistant(prompt: prompt, taint: taint, images: images)
+        return await sessions.startAssistant(prompt: prompt, engine: engine, taint: taint, images: images)
     }
 
     public func reloadAccount() async {

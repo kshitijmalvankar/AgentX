@@ -10,6 +10,7 @@ enum ToolPresentation {
         case "Write": "square.and.pencil"
         case "Grep", "Glob", "ToolSearch": "magnifyingglass"
         case "WebFetch", "WebSearch": "globe"
+        case "MakePicture": "photo"
         case "Agent", "Task": "person.2"
         case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList": "checklist"
         case "Skill": "wand.and.stars"
@@ -79,6 +80,7 @@ enum ToolPresentation {
         case "Grep": return ("Searched for", summary)
         case "Glob": return ("Looked for files", summary)
         case "WebSearch": return ("Searched the web for", summary)
+        case "MakePicture": return ("Made a picture", "")
         case "WebFetch": return ("Read", URL(string: summary)?.host ?? summary)
         case "Agent", "Task": return ("Asked a helper agent to", summary.lowercasedFirst)
         case "TodoWrite": return ("Updated the to-do list", summary)

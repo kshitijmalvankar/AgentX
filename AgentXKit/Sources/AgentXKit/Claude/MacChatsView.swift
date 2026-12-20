@@ -2,8 +2,9 @@ import SwiftUI
 
 /// The Chats section's "On this Mac" side: conversations with Claude that
 /// can act on your Mac (Calendar, Reminders, files, apps, Shortcuts, Mail,
-/// Notes, Messages). Each one is a Claude Code session, shown with the same
-/// view as coding sessions (approvals, phone sync, terminal).
+/// Notes, Messages), and ChatGPT chats, which can't. Claude's are Claude Code
+/// sessions, shown with the same view as coding sessions (approvals, phone
+/// sync, terminal).
 struct MacChatsView: View {
     @Environment(AppModel.self) private var model
 
@@ -31,8 +32,17 @@ struct MacChatsView: View {
             }
             Button("Cancel", role: .cancel) { model.pendingTrash = nil }
         } message: {
-            Text("It's removed from AgentX and from Claude Code's history on this Mac. You can put it back from the Trash. Chats on claude.ai aren't affected.")
+            Text(pendingIsChatGPT
+                 ? "It's removed from AgentX, with its pictures. You can put it back from the Trash. Chats on chatgpt.com aren't affected."
+                 : "It's removed from AgentX and from Claude Code's history on this Mac. You can put it back from the Trash. Chats on claude.ai aren't affected.")
         }
+    }
+}
+
+private extension MacChatsView {
+    var pendingIsChatGPT: Bool {
+        guard let key = model.pendingTrash?.key else { return false }
+        return (model.sessions.conversations[key]?.engine ?? model.sessions.sessions.first { $0.sessionId == key }?.engine) == .chatgpt
     }
 }
 
@@ -67,7 +77,7 @@ private struct MacChatList: View {
             if !unsaved.isEmpty {
                 Section("Now") {
                     ForEach(unsaved) { c in
-                        row(c.title, detail: c.liveState?.label ?? "")
+                        row(c.title, engine: c.engine, detail: c.liveState?.label ?? "")
                             .tag(c.id as String?)
                             .contextMenu { trashButton(c.id, c.title) }
                     }
@@ -75,7 +85,7 @@ private struct MacChatList: View {
             }
             Section("Recent") {
                 ForEach(store.assistantSessions) { s in
-                    row(s.title, detail: s.modifiedDate.relative)
+                    row(s.title, engine: s.engine, detail: s.modifiedDate.relative)
                         .tag(s.sessionId as String?)
                         .contextMenu { trashButton(s.sessionId, s.title) }
                 }
@@ -100,8 +110,9 @@ private struct MacChatList: View {
         Button("Move to Trash…", systemImage: "trash", role: .destructive) { model.pendingTrash = (key, title) }
     }
 
-    private func row(_ title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func row(_ title: String, engine: ChatEngine?, detail: String) -> some View {
+        let detail = engine == .chatgpt ? ["ChatGPT", detail].filter { !$0.isEmpty }.joined(separator: " · ") : detail
+        return VStack(alignment: .leading, spacing: 2) {
             Text(title).lineLimit(2)
             if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
         }
@@ -116,12 +127,14 @@ private struct MacChatHome: View {
     @State private var draft = ""
     /// Set while the draft holds text carried over from claude.ai.
     @State private var carriedTaint: String?
+    @State private var engine: ChatEngine = .claude
 
     var body: some View {
         VStack(spacing: 22) {
             Spacer()
-            Image(systemName: "desktopcomputer").font(.system(size: 40)).foregroundStyle(.secondary)
-            Text("What can I do on your Mac?").font(.largeTitle.bold())
+            Image(systemName: engine == .claude ? "desktopcomputer" : "bubble.left.and.bubble.right").font(.system(size: 40)).foregroundStyle(.secondary)
+                .contentTransition(.symbolEffect(.replace))
+            Text(engine == .claude ? "What can I do on your Mac?" : "What would you like to ask?").font(.largeTitle.bold())
             if carriedTaint != nil {
                 HStack(spacing: 8) {
                     Image(systemName: "cloud").foregroundStyle(.secondary)
@@ -138,26 +151,32 @@ private struct MacChatHome: View {
                 }
                 .frame(maxWidth: 640)
             }
-            Composer(text: $draft, isWorking: false, send: ask, stop: {})
+            Composer(text: $draft, isWorking: false, recipient: engine.name, send: { ask($0, engine) }, stop: {}) {
+                EnginePicker(engine: $engine)
+            }
+            .frame(maxWidth: 640)
+            // The suggestions are things to do on your Mac, so they're Claude's whoever is picked.
+            FlowSuggestions(ask: { ask($0, .claude) })
                 .frame(maxWidth: 640)
-            FlowSuggestions(ask: ask)
-                .frame(maxWidth: 640)
-            Text("Calendar · Reminders · Files · Apps · Shortcuts · Mail · Notes · Messages\nReading and creating run right away; sending, deleting, moving and quitting ask you first.")
+            Text(engine == .claude
+                 ? "Calendar · Reminders · Files · Apps · Shortcuts · Mail · Notes · Messages\nReading and creating run right away; sending, deleting, moving and quitting ask you first."
+                 : "ChatGPT can search the web and make pictures.\nIt sees only this chat: not your Mac, files, Library or memories.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Spacer()
         }
         .padding(24)
-        .navigationSubtitle("Can act on your Mac")
+        .navigationSubtitle(engine == .claude ? "Can act on your Mac" : "ChatGPT")
         .onAppear(perform: takeHandoff)
+        .task { await model.chatGPT.refreshIfNeeded() }
         .onChange(of: model.macHandoff) { takeHandoff() }
     }
 
-    private func ask(_ text: String) {
-        let taint = carriedTaint
+    private func ask(_ text: String, _ engine: ChatEngine) {
+        let taint = engine == .claude ? carriedTaint : nil
         carriedTaint = nil
-        Task { await model.askAssistant(text, taint: taint) }
+        Task { await model.askAssistant(text, engine: engine, taint: taint) }
     }
 
     private func takeHandoff() {
@@ -165,6 +184,39 @@ private struct MacChatHome: View {
         draft = handoff.text
         carriedTaint = handoff.taint
         model.macHandoff = nil
+    }
+}
+
+/// Who answers a new chat.
+struct EnginePicker: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+    @Binding var engine: ChatEngine
+
+    private var store: ChatGPTStore { model.chatGPT }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Picker("Who answers", selection: $engine) {
+                Text(ChatEngine.claude.name).tag(ChatEngine.claude)
+                Text(ChatEngine.chatgpt.name).tag(ChatEngine.chatgpt)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
+            .help("Who answers this chat")
+            if engine == .chatgpt, !store.isReady {
+                if store.isSignedIn, store.isOut {
+                    Text("ChatGPT's limit is used up\(store.usage?.windows.first?.resetLabel.map { "; it \($0)" } ?? "").").foregroundStyle(.orange)
+                } else {
+                    Button("Connect ChatGPT in Settings → Account") { openSettings() }.buttonStyle(.link)
+                }
+            }
+            Spacer()
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
     }
 }
 
