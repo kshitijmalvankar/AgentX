@@ -351,7 +351,7 @@ public final class AutomationCenter {
         guard let runID = c.automationRunID,
               let automationID = active.first(where: { $0.value.runID == runID })?.key else { return }
         let isError = result["is_error"]?.bool ?? false
-        let summary = c.lastAssistantText ?? (isError ? "The run stopped with an error." : "Finished.")
+        let summary = (isError ? c.lastProblem : nil) ?? c.lastAssistantText ?? (isError ? "The run stopped with an error." : "Finished.")
         finish(automationID, status: isError ? .failed : .succeeded, summary: summary, sessionId: c.sessionId)
         Task { await sessions?.stop(c) }   // free the Claude Code process; the transcript stays on disk
     }

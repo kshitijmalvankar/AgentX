@@ -84,6 +84,11 @@ public final class SessionStore {
     public private(set) var conversations: [String: Conversation] = [:]
     public private(set) var approvals: [ApprovalRequest] = []
     public private(set) var latestRateLimit: RateLimitInfo?
+    /// Claude's plan refused the last message here because a limit is used up (not just a busy moment).
+    func isOutOfLimit(_ c: Conversation) -> Bool {
+        guard c.engine == .claude, let refusal = c.refusal else { return false }
+        return latestRateLimit?.status == "rejected" || ["You've hit your", "You've reached your"].contains { refusal.hasPrefix($0) }
+    }
     /// sessionId → Claude Code processes outside AgentX that have it open.
     public private(set) var externalOwners: [String: [ExternalSession]] = [:]
     /// Selected row in the Sessions list (a conversation id or session id).

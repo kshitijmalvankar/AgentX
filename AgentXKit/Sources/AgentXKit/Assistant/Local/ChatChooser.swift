@@ -3,7 +3,7 @@ import Observation
 
 /// Settings → Assistant → Claude or ChatGPT.
 enum ChatChoiceSettings {
-    static let onKey = "chatChooses", everydayKey = "chatEveryday", limitKey = "chatEverydayLimit"
+    static let onKey = "chatChooses", everydayKey = "chatEveryday", limitKey = "chatEverydayLimit", fallbackKey = "chatFallsBack"
     static let defaultLimit = 0.8
 
     /// Who gets everyday questions. ChatGPT also steps in when Claude's limit is used up, whatever this says.
@@ -20,6 +20,9 @@ enum ChatChoiceSettings {
     }
 
     static func isOn(_ defaults: UserDefaults = .standard) -> Bool { defaults.object(forKey: onKey) as? Bool ?? true }
+
+    /// ChatGPT answers when Claude's limit runs out in the middle of a chat.
+    static func fallsBack(_ defaults: UserDefaults = .standard) -> Bool { defaults.object(forKey: fallbackKey) as? Bool ?? true }
 
     static func everydayLimit(_ defaults: UserDefaults = .standard) -> Double {
         switch defaults.string(forKey: everydayKey).flatMap(Everyday.init) ?? .claudeFirst {

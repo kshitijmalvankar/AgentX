@@ -45,6 +45,8 @@ public final class AgentClient {
     @ObservationIgnored public var requestHandler: ((String, JSONValue, JSONValue) async throws -> JSONValue)?
 
     @ObservationIgnored private var process: Process?
+    /// Tests answer calls themselves, without an engine.
+    @ObservationIgnored var standIn: (@MainActor (String, JSONValue) async throws -> JSONValue)?
     @ObservationIgnored private var stdin: FileHandle?
     @ObservationIgnored private var nextID = 1
     @ObservationIgnored private var pending: [Int: CheckedContinuation<JSONValue, any Error>] = [:]
@@ -162,6 +164,7 @@ public final class AgentClient {
 
     @discardableResult
     public func call(_ method: String, _ params: JSONValue = [:]) async throws -> JSONValue {
+        if let standIn { return try await standIn(method, params) }
         await waitUntilReady()
         guard status == .ready else { throw AgentError.notRunning(statusMessage) }
         let id = nextID

@@ -110,6 +110,8 @@ public final class Conversation: Identifiable {
     /// When this conversation was last shown (old transcripts are unloaded).
     @ObservationIgnored var lastViewed = Date()
     public var error: String?
+    /// Why Claude's plan wouldn't take your last message ("You've hit your 5-hour limit…"), until you send another.
+    private(set) var refusal: String?
 
     public var items: [TranscriptItem] { transcript.items }
 
@@ -117,6 +119,17 @@ public final class Conversation: Identifiable {
     public var lastAssistantText: String? {
         for item in items.reversed() {
             if case .assistant(let text) = item.kind, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
+        }
+        return nil
+    }
+    /// What went wrong, if that's how the last answer ended.
+    var lastProblem: String? {
+        for item in items.reversed() {
+            switch item.kind {
+            case .notice(let text, isError: true): return text
+            case .notice, .result: continue
+            default: return nil
+            }
         }
         return nil
     }
@@ -159,10 +172,32 @@ public final class Conversation: Identifiable {
     /// Your last message, if no answer came (the limit ran out, say).
     var unanswered: String? {
         guard let i = items.lastIndex(where: \.isYours), case .user(let shown) = items[i].kind else { return nil }
-        let after = items[(i + 1)...]
-        let failed = after.contains { if case .result(let run) = $0.kind { run.isError } else { false } }
-        let answered = after.contains { if case .assistant = $0.kind { true } else { false } }
-        return failed || !answered ? ScreenContext.notes(in: shown).text : nil
+        var answered = false
+        for item in items[(i + 1)...] {
+            switch item.kind {
+            case .assistant, .picture: answered = true
+            case .result(let run) where run.isError: answered = false
+            default: break
+            }
+        }
+        return answered ? nil : ScreenContext.notes(in: shown).text
+    }
+
+    /// The question Claude just refused, if ChatGPT can simply take it over: it has already seen the rest of
+    /// this chat, nothing from your screen goes with it, and Claude hadn't started on it.
+    var questionForChatGPT: String? {
+        guard kind == .assistant, engine == .claude, nextEngine == nil, automationRunID == nil, taskGoal == nil,
+              taint == nil || taint == Self.chatGPTTaint,
+              let i = items.lastIndex(where: \.isYours), case .user(let shown) = items[i].kind else { return nil }
+        let (question, notes) = ScreenContext.notes(in: shown)
+        let untouched = items[(i + 1)...].allSatisfy { item in
+            switch item.kind {
+            case .notice, .result, .thinking: true
+            default: false
+            }
+        }
+        guard untouched, notes.allSatisfy({ $0.hasPrefix(SharedChat.note("")) }), unseen(by: .chatgpt, asking: question) == nil else { return nil }
+        return question
     }
 
     /// Answer with `engine` from here on. Each keeps its own model and effort.
@@ -236,6 +271,7 @@ public final class Conversation: Identifiable {
     @discardableResult
     func addLocalPrompt(_ text: String) -> String {
         hasLiveItems = true
+        refusal = nil
         return transcript.addLocalUserText(text, to: engine == .chatgpt ? .chatgpt : nil)
     }
 
@@ -287,6 +323,9 @@ public final class Conversation: Identifiable {
             }
         case "assistant":
             clearDraft()
+            if message["error"]?.string == "rate_limit", TranscriptBuilder.isFromClaudeCode(message) {
+                refusal = (message["message"]?["content"] ?? .null).flattenedText
+            }
             transcript.add(message, live: true)
             hasLiveItems = true
         case "user", "system":

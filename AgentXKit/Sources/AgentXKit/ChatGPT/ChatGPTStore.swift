@@ -14,7 +14,7 @@ public final class ChatGPTStore {
         case ready
     }
 
-    private(set) var setup: Setup = .checking
+    var setup: Setup = .checking
     /// Remembered between launches, so AgentX doesn't start Codex just to find out.
     public private(set) var isSignedIn: Bool
     public private(set) var plan: String?

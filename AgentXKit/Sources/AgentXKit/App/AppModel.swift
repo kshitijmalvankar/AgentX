@@ -154,13 +154,14 @@ public final class AppModel {
     }
 
     /// Tests pass their own activity log and automations (temporary files, no Keychain).
-    init(activity: ActivityLog = ActivityLog(), automations: AutomationCenter = AutomationCenter(), tasks: TaskStore = TaskStore()) {
+    init(activity: ActivityLog = ActivityLog(), automations: AutomationCenter = AutomationCenter(), tasks: TaskStore = TaskStore(),
+         defaults: UserDefaults = .standard) {
         self.activity = activity
         self.automations = automations
         self.tasks = tasks
         sessions = SessionStore(client: client)
         usage = UsageStore(client: client)
-        chatGPT = ChatGPTStore(client: client)
+        chatGPT = ChatGPTStore(client: client, defaults: defaults)
         taskRunner = TaskRunner(store: tasks, sessions: sessions)
         client.notificationHandler = { [weak self] method, params in
             if method == "activity" { self?.recordActivity(params); return }
@@ -191,6 +192,7 @@ public final class AppModel {
             self?.automations.turnFinished(c, result: result)
             self?.usage.refreshSoon()
             self?.taskRunner.turnFinished(c, result: result)
+            self?.takeOverIfOut(c)
         }
         sessions.onApprovalTimedOut = { [weak self] c in self?.automations.approvalUnanswered(c) }
         sessions.onApprovalRequested = { [weak self] request in
@@ -377,6 +379,28 @@ public final class AppModel {
             return conversation
         }
         return await sessions.startAssistant(prompt: prompt, engine: engine ?? .claude, taint: taint, images: images)
+    }
+
+    /// What a question is about, worked out on this Mac.
+    @ObservationIgnored var topicOf: @MainActor (String) async -> ChatRouter.Topic? = { await ChatRouter.topic(of: $0) }
+
+    /// Claude's limit ran out on this message: ChatGPT answers it instead, if it's nothing personal and
+    /// nothing else of the chat has to go along. Otherwise the chat offers that, and you decide.
+    func takeOverIfOut(_ c: Conversation) {
+        guard sessions.isOutOfLimit(c) else { return }
+        if let limit = sessions.latestRateLimit { usage.reached(limit) }
+        guard ChatChoiceSettings.fallsBack(), chatGPT.isReady, tasks.task(forConversation: c.id, sessionId: c.sessionId) == nil,
+              let question = c.questionForChatGPT else { return }
+        Task {
+            guard let topic = await topicOf(question), topic != .personal else { return }
+            // The refused turn is still closing.
+            for _ in 0..<100 where c.isWorking { try? await Task.sleep(for: .milliseconds(50)) }
+            guard !c.isWorking, c.questionForChatGPT == question else { return }
+            if await sessions.send(question, in: c, to: .chatgpt, sharing: nil) {
+                activity.record(.policy, "asked ChatGPT", detail: "Claude's limit was used up, so this question went to ChatGPT.",
+                                origin: c.title, sessionId: c.sessionId)
+            }
+        }
     }
 
     public func reloadAccount() async {

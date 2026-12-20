@@ -483,7 +483,10 @@ private struct ResultFooter: View {
     let summary: RunSummary
 
     var body: some View {
-        if summary.isError {
+        if summary.isError, summary.subtype == "success" {
+            // Claude Code ended the turn by saying what went wrong, right above.
+            EmptyView()
+        } else if summary.isError {
             Label("Stopped: \(summary.subtype.replacingOccurrences(of: "_", with: " "))", systemImage: "exclamationmark.triangle")
                 .font(.caption)
                 .foregroundStyle(.red)

@@ -73,6 +73,7 @@ struct ChatChoiceSection: View {
     @AppStorage(ChatChoiceSettings.onKey) private var isOn = true
     @AppStorage(ChatChoiceSettings.everydayKey) private var everyday = ChatChoiceSettings.Everyday.claudeFirst.rawValue
     @AppStorage(ChatChoiceSettings.limitKey) private var limit = ChatChoiceSettings.defaultLimit
+    @AppStorage(ChatChoiceSettings.fallbackKey) private var fallsBack = true
 
     var body: some View {
         Section {
@@ -92,6 +93,14 @@ struct ChatChoiceSection: View {
                     Picker("Switch to ChatGPT at", selection: $limit) {
                         ForEach([0.5, 0.6, 0.7, 0.8, 0.9], id: \.self) { Text("\(Int($0 * 100))% of Claude's 5-hour limit").tag($0) }
                     }
+                }
+            }
+            Toggle(isOn: $fallsBack) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Ask ChatGPT when Claude's limit runs out")
+                    Text("Only for a question that isn't personal, in a chat ChatGPT has already seen the rest of. Otherwise you see what it would get and send it yourself.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             if !model.chatGPT.isSignedIn {

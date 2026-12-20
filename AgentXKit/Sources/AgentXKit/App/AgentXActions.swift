@@ -84,7 +84,7 @@ public enum AgentXActions {
             try? await Task.sleep(for: .milliseconds(250))
         }
         if !c.isWorking {
-            return LauncherController.lastAnswer(in: c) ?? c.error ?? "Claude didn't answer."
+            return LauncherController.lastAnswer(in: c) ?? c.error ?? c.lastProblem ?? "Claude didn't answer."
         }
         LauncherController.shared.showConversation(c.id)
         return c.liveState == .waiting

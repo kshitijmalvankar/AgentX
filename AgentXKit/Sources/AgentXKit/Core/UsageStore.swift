@@ -103,6 +103,17 @@ public final class UsageStore {
         onUpdate?()
     }
 
+    /// Claude just refused a message because this limit is used up. The numbers only catch up at the next reading.
+    func reached(_ limit: RateLimitInfo) {
+        guard limit.status == "rejected", let id = limit.limitType, let known = UsageParser.known.first(where: { $0.key == id }) else { return }
+        var now = usage ?? PlanUsage(plan: nil, windows: [], fetchedAt: Date())
+        let i = now.windows.firstIndex { $0.id == id }
+        let full = UsageWindow(id: id, label: known.label, fraction: 1, resetsAt: limit.resetsAt ?? i.flatMap { now.windows[$0].resetsAt })
+        if let i { now.windows[i] = full } else { now.windows.append(full) }
+        usage = now
+        onUpdate?()
+    }
+
     /// Refresh shortly (coalesces bursts, e.g. several replies in a row).
     func refreshSoon(after delay: Duration = .seconds(20)) {
         pending?.cancel()

@@ -65,6 +65,11 @@ public struct TranscriptBuilder: Sendable {
 
         switch message["type"]?.string {
         case "assistant":
+            if Self.isFromClaudeCode(message) {
+                let text = (message["message"]?["content"] ?? .null).flattenedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { append(.notice(text, isError: true), id: uuid) }
+                return
+            }
             addBlocks(message["message"]?["content"], role: "assistant", uuid: uuid)
         case "user":
             addBlocks(message["message"]?["content"], role: live ? "user-live" : "user", uuid: uuid)
@@ -91,10 +96,28 @@ public struct TranscriptBuilder: Sendable {
         }
     }
 
+    /// Claude Code wrote this in place of an answer: "You've hit your 5-hour limit", or that the request failed.
+    static func isFromClaudeCode(_ message: JSONValue) -> Bool {
+        message["type"]?.string == "assistant" && message["message"]?["model"]?.string == "<synthetic>"
+    }
+
+    /// The question Claude couldn't answer, going to ChatGPT word for word: it's already on screen.
+    private func isAskedAgain(_ shown: String, to engine: ChatEngine?) -> Bool {
+        guard engine == .chatgpt, let last = items.lastIndex(where: \.isYours), items[last].engine == nil,
+              case .user(let before) = items[last].kind, ScreenContext.notes(in: before).text == shown else { return false }
+        return items[(last + 1)...].allSatisfy { item in
+            switch item.kind {
+            case .notice, .result, .thinking: true
+            default: false
+            }
+        }
+    }
+
     /// Add text the user just typed (shown immediately, before Claude echoes anything).
     @discardableResult
     public mutating func addLocalUserText(_ text: String, to engine: ChatEngine? = nil) -> String {
         let id = UUID().uuidString
+        if isAskedAgain(ScreenContext.displayText(text), to: engine) { return id }
         items.append(TranscriptItem(id: id, kind: .user(ScreenContext.displayText(text)), engine: engine))
         return id
     }
@@ -167,7 +190,9 @@ public struct TranscriptBuilder: Sendable {
             return
         }
         // Screen context sent with a message shows as a short note, not the whole block.
-        append(.user(ScreenContext.displayText(trimmed)), id: id)
+        let shown = ScreenContext.displayText(trimmed)
+        if isAskedAgain(shown, to: engine) { return }
+        append(.user(shown), id: id)
     }
 
     private mutating func attachResult(_ block: JSONValue) {
