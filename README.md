@@ -1,6 +1,6 @@
 # AgentX
 
-A native macOS command center for Claude: your regular Claude chats (synced with the Claude app on your phone), Claude Code sessions you can run, approve and continue from your phone, a Mac assistant with a ⌥Space launcher, a system dashboard, GitHub, automations and desktop widgets. Powered by the Claude Agent SDK, using the Claude Code login on this Mac.
+A native macOS command center for Claude: your regular Claude chats (synced with the Claude app on your phone), Claude Code sessions you can run, approve and continue from your phone, ChatGPT in the same chats as Claude, a Mac assistant with a ⌥Space launcher, search over your own files and notes, a system dashboard, GitHub, automations and desktop widgets. Powered by the Claude Agent SDK, using the Claude Code login on this Mac.
 
 ## Install it, and keep developing
 
@@ -57,17 +57,20 @@ AgentX lets Claude read your mail, calendar, notes and files and act on your Mac
 ## How it fits together
 
 ```
-AgentX.app (SwiftUI)  ── JSON lines over stdin/stdout ──  agent-core (Node + @anthropic-ai/claude-agent-sdk)  ──  Claude Code
+AgentX.app (SwiftUI)  ── JSON lines over stdin/stdout ──  agent-core (Node + @anthropic-ai/claude-agent-sdk)  ─┬─  Claude Code
+                                                                                                               └─  Codex (ChatGPT, if you connect it)
 ```
 
 | Path | What |
 |---|---|
 | `AgentXKit/Sources/AgentXKit/App` | Scenes (window, menu bar, settings), dashboard, `AppModel` |
 | `AgentXKit/Sources/AgentXKit/Claude` | Chats section: Mac conversations and claude.ai (web view, chat-only) |
+| `AgentXKit/Sources/AgentXKit/ChatGPT` | Your ChatGPT account, finding and checking Codex, what's shared when you switch in a chat |
+| `AgentXKit/Sources/AgentXKit/Library` | The search index over your files, notes and conversations |
 | `AgentXKit/Sources/AgentXKit/Sessions` | Session list, conversation view, tool cards, approvals, phone sync |
 | `AgentXKit/Sources/AgentXKit/Core` | `AgentClient` (RPC to the sidecar), transcript parsing, models, `AppChannel` (installed vs Dev) |
 | `AgentXKit/Sources/AgentXKit/Security` | Path guard, activity log, kill switch, link tokens, signature checks, Settings → Security |
-| `agent-core/src` | Sidecar: `sessions.ts` (query / resume / approvals), `policy.ts` (security policy), `rpc.ts` (wire format) |
+| `agent-core/src` | Sidecar: `sessions.ts` (query / resume / approvals), `policy.ts` (security policy), `codex.ts` and `codexSession.ts` (ChatGPT), `rpc.ts` (wire format) |
 | `Config/` | `Base`, `Dev` and `Stable` build settings; your git-ignored `Local.xcconfig` for signing |
 | `RemoteKit/` | The encrypted Mac ↔ iPhone link: handshake, pairing code, messages (shared by both apps) |
 | `AgentXKit/Sources/AgentXKit/Phone` | The Mac side of the iPhone link and Settings → iPhone |
@@ -99,6 +102,32 @@ The two histories stay separate: claude.ai's conversations aren't available to a
 On the claude.ai side, a chat you send from your phone appears here; ⌘R pulls it in right away. AgentX only hosts the page. Apart from Continue on Mac, which reads the text on screen when you ask, it doesn't read or automate it. It keeps the side chat-only by hiding claude.ai's Code links, and it sends any Code page to Sessions. Old `agentx://chats` and `agentx://assistant` links open the matching side.
 
 To sign in, enter your email in the email field. Google doesn't allow its sign-in button inside apps, but a Google account can sign in with its email address: Claude sends a code or link. If you get a link, use **More › Open a Sign-in Link…** to open it inside AgentX. You only need to sign in once.
+
+### Claude and ChatGPT in one chat
+
+Connect a ChatGPT plan in **Settings → Account** and ChatGPT answers in the same chats as Claude, with one list and one message box. It runs through [Codex](https://github.com/openai/codex), OpenAI's own program (`npm install -g @openai/codex`), with your ChatGPT sign-in. Tested on ChatGPT Go. AgentX doesn't read or automate chatgpt.com.
+
+**AgentX picks for a new chat.** While you type, the switch under the box moves to the better one and says why. You see it before you send, and a click on it is your own pick. The first rule that fits decides:
+
+| If the question… | It goes to |
+|---|---|
+| is about you, your Mac, files, calendar, mail or Library | Claude |
+| asks for a picture | ChatGPT (Claude can't make them) |
+| is code, long writing or careful work | Claude, or ChatGPT while Claude's limit is used up |
+| is an everyday question | Claude, or ChatGPT once 80% of Claude's 5-hour limit is used |
+| isn't clear | Claude |
+
+Apple's on-device model sorts the question, so choosing uses no plan and nothing leaves your Mac for it. **Settings → Assistant** turns it off, changes who gets everyday questions, and changes the 80%.
+
+**Switch in the middle of a chat** with the same switch. The other assistant gets what it missed as text: your messages and the answers, never the thinking or what tools returned. A card shows exactly that text before you send, and you can leave it out. AgentX points out when the other one is the better choice, but only you switch.
+
+| | Claude | ChatGPT |
+|---|---|---|
+| Your Mac, files, Library, memories | Yes | No |
+| Makes pictures | No | Yes |
+| Searches the web | Yes | Yes |
+| Long tasks, phone sync, Terminal | Yes | No |
+| Kept in | a Claude Code session | AgentX's data folder, on this Mac |
 
 ### Phone sync for Claude Code sessions
 
@@ -132,6 +161,16 @@ Tell the assistant "remember that I prefer short replies" (or it notices somethi
 - **Settings → Memory**: search, read, edit, add and delete memories. New ones Claude saved are marked **New** until you've looked. **Use memory** off means Claude neither sees nor saves them.
 - Edit the files yourself if you like; AgentX picks up the changes. Deleting moves a file to `Memory/.trash`.
 - Claude won't save passwords, keys, card or ID numbers (they're refused), and in a conversation that has read web pages or email, saving a memory asks you first.
+
+### Library
+
+Turn it on in **Settings → Library** and choose folders, Apple Notes or your conversations with Claude. AgentX keeps a search index of them on this Mac, and finds passages by their words and by what they mean, using Apple's on-device models.
+
+- **In the launcher:** ask a question, and it's answered on your Mac with the passage it came from. If the Library doesn't have the answer, the question goes to Claude.
+- **For Claude:** `library_search` gives Claude the passages that fit, not whole files. ChatGPT never gets any.
+- PDFs, Word, RTF, OpenDocument, web pages, text and Markdown are read. Scans and pictures aren't. Passages that look like passwords, keys or card numbers are left out.
+
+`scripts/eval.sh library` measures it on 61 invented questions hidden among about 1,500 passages of public documentation. The launcher answers 32 of the 55 that have an answer (all 12 about exact names and codes, and 20 of the 43 asked in other words), gets 3 wrong, and makes up none of the 6 without one.
 
 ### What's on your screen
 
@@ -314,6 +353,14 @@ cd agent-core && npm test && npx tsc --noEmit
 node agent-core/scripts/smoke.ts   # read-only check against the real SDK, no quota used
 ```
 
+```bash
+scripts/eval.sh library            # how well the Library answers, with Apple's models (a minute or so)
+```
+
+```bash
+scripts/eval.sh chats              # how well Chats picks Claude or ChatGPT (about two minutes)
+```
+
 ## Roadmap
 
 - [x] M0: app shell, menu bar, settings, agent engine
@@ -332,3 +379,5 @@ node agent-core/scripts/smoke.ts   # read-only check against the real SDK, no qu
 - [x] M9: proactive triggers (files, calendar, apps, wake and unlock, power and battery, mail, GitHub)
 - [x] M10: long tasks that keep going until they're done, with check-ins, plan-limit waits and resume after quitting
 - [ ] M11: operating other apps through Accessibility
+- [x] M12: Library search by meaning as well as by words, measured with an eval
+- [x] M13: Claude and ChatGPT in one chat: AgentX picks, and you can switch midway

@@ -92,7 +92,7 @@ struct ChatSwitchCard: View {
 
     static func footnote(_ shared: SharedChat, for engine: ChatEngine) -> String {
         let older = shared.leftOut == 0 ? nil : "\(shared.leftOut) older \(shared.leftOut == 1 ? "message doesn't" : "messages don't") fit and \(shared.leftOut == 1 ? "stays" : "stay") out."
-        let what = engine == .chatgpt ? "This goes to OpenAI. Nothing else from this Mac does."
+        let what = engine == .chatgpt ? "This goes to OpenAI with your message. What Claude's tools returned stays out."
                                       : "ChatGPT may be quoting web pages, so Claude will ask before anything that sends data out."
         return [older, what].compactMap { $0 }.joined(separator: " ")
     }

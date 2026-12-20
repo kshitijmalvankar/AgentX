@@ -33,7 +33,7 @@ struct ChatGPTAccountSection: View {
         } header: {
             Text("ChatGPT")
         } footer: {
-            Text("ChatGPT sees only what you write to it in a ChatGPT chat, and today's date. It can search the web and make pictures. It can't see or use your Mac, files, Library or memories. Codex keeps your sign-in in the Keychain; AgentX never sees it.")
+            Text("ChatGPT sees only what you write to it and today's date. If you bring it into a chat with Claude, it also gets what was said so far: you see that text first and can leave it out. It can search the web and make pictures. It can't see or use your Mac, files, Library or memories. Codex keeps your sign-in in the Keychain; AgentX never sees it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

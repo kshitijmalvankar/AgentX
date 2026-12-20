@@ -63,7 +63,7 @@ import Testing
         let shared = try #require(SharedChat.unseen(by: .chatgpt, started: false, in: items, limit: 350))
         #expect(shared.messages.count == 3 && shared.leftOut == 7)
         #expect(shared.messages.first?.text.hasPrefix("8 ") == true)
-        #expect(ChatSwitchCard.footnote(shared, for: .chatgpt).hasPrefix("7 older messages don't fit and stay out. This goes to OpenAI."))
+        #expect(ChatSwitchCard.footnote(shared, for: .chatgpt).hasPrefix("7 older messages don't fit and stay out. This goes to OpenAI with your message."))
         let long = try #require(SharedChat.unseen(by: .chatgpt, started: false, in: [item(.assistant(String(repeating: "a", count: 500) + "END"))], limit: 100))
         #expect(long.text.hasSuffix("END") && long.text.count < 120)
     }
