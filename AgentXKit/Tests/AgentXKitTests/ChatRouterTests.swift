@@ -56,7 +56,10 @@ struct ChatRouterTests {
         for text in ["draw a whale", "make a logo for my bakery", "give me a cartoon of a crab", "make a photo-realistic image of a pear", "a picture of a lake at dawn", "generate an image of two owls"] {
             #expect(ChatRouter.clearTopic(text) == .picture, "\(text)")
         }
-        for text in ["what's a monad?", "how far is the sun?", "who painted the Mona Lisa?", "what makes a good logo?", "how do I poach an egg?"] {
+        for text in ["how much should I save each month", "how long should I stay in this job", "should I take the new job"] {
+            #expect(ChatRouter.clearTopic(text) == .personal, "\(text)")
+        }
+        for text in ["how long should I boil an egg", "can I reheat mushrooms", "what's a monad?", "how far is the sun?", "who painted the Mona Lisa?", "what makes a good logo?", "how do I poach an egg?"] {
             #expect(ChatRouter.clearTopic(text) == nil, "\(text)")
         }
     }

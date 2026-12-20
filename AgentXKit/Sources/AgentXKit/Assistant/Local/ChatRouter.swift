@@ -131,9 +131,10 @@ enum ChatRouter {
     /// A picture of you, your people or your home, or made from one you have.
     private static let yourPicture = #"\b(of|like|with|from) (me|us)\b|\bme as\b|\bmyself\b|\battached\b|\b(my|this|these|our) (own )?(photos?|pictures?|images?|face|selfie|house|home|flat|kids?|son|daughter|wife|husband|partner|family)\b"#
 
-    /// Personal without saying "my": whether you can or should (but not "how do I"), something with a date,
+    /// Personal without saying "my": whether you can or should (but not "how do I", or "how long should
+    /// I boil an egg": verbs that are about the thing, which Apple's model then looks at), something with a date,
     /// something at hand that isn't working, what you can afford.
-    private static let yourLife = #"(?<!how )(?<!where )(?<!what )\b(can|should|could|would|am|do|did|was|will|must) i\b|\b(yesterday|today|tonight|tomorrow|last (night|week|month)|this (morning|afternoon|evening|week|weekend|month|year)|next (week|weekend|month)|(on|by|since|next|last|until|before|this) (mon|tues|wednes|thurs|fri|satur|sun)day)\b|^(the|this|that) \p{L}+( \p{L}+)? (says?|said|keeps?|won't|isn't|stopped|doesn't|didn't|broke|wants?)\b|\bafford\b"#
+    private static let yourLife = #"(?<!how )(?<!where )(?<!what )\b(can|should|could|would|am|do|did|was|will|must) i\b(?! (boil|cook|bake|roast|fry|grill|steam|simmer|poach|steep|brew|soak|marinate|knead|defrost|thaw|reheat|chill|store|plant|sow|prune|repot|water|descale)\b)|\b(yesterday|today|tonight|tomorrow|last (night|week|month)|this (morning|afternoon|evening|week|weekend|month|year)|next (week|weekend|month)|(on|by|since|next|last|until|before|this) (mon|tues|wednes|thurs|fri|satur|sun)day)\b|^(the|this|that) \p{L}+( \p{L}+)? (says?|said|keeps?|won't|isn't|stopped|doesn't|didn't|broke|wants?)\b|\bafford\b"#
 
     /// Medicines and symptoms: people rarely ask about these for no reason.
     private static let health = #"\b(medicines?|medications?|prescriptions?|tablets?|pills?|dos(e|es|age)|side effects?|symptoms?|diagnos(is|ed)|ibuprofen|paracetamol|aspirin|antibiotics?|antidepressants?|insulin|blood (pressure|test|sugar)|pregnan(t|cy)|miscarriage|depress(ed|ion)|anxiety|rash|migraines?)\b"#
