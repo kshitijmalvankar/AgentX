@@ -36,6 +36,6 @@ let package = Package(
             ]
         ),
         .executableTarget(name: "AgentXDev", dependencies: ["AgentXKit"]),
-        .testTarget(name: "AgentXKitTests", dependencies: ["AgentXKit", "AgentXShared"]),
+        .testTarget(name: "AgentXKitTests", dependencies: ["AgentXKit", "AgentXShared"], resources: [.copy("Fixtures")]),
     ]
 )

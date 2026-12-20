@@ -462,6 +462,12 @@ public final class LibraryStore {
         return (try? await index.search(query, related: words, kinds: kinds, limit: limit)) ?? []
     }
 
+    /// An answer from the Library written on this Mac, or nil (then Claude takes the question).
+    func answer(_ question: String, kinds: Set<LibraryKind> = Set(LibraryKind.allCases), about app: String? = nil) async -> LibraryAnswer.Result? {
+        guard isEnabled, let index else { return nil }
+        return await LibraryAnswer.ask(question, in: index, kinds: kinds, about: app)
+    }
+
     /// One line for Settings: "120 files · 85 notes · 40 conversations · 6,200 passages".
     public var summary: String {
         var parts: [String] = []

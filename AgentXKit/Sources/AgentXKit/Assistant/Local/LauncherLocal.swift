@@ -443,14 +443,8 @@ extension LauncherController {
     func answerFromLibrary(_ question: String, about app: NSRunningApplication? = nil) {
         local = .thinking(question)
         Task {
-            var hits = await LibraryStore.shared.search(question, kinds: app == nil ? Set(LibraryKind.allCases) : [.file, .note],
-                                                        limit: LibraryAnswer.passages, related: true)
-            if let name = app?.localizedName { hits = LibraryGate.about(name, hits) }
-            let related = await LibraryQuestion.relatedWords(for: question)
-            var result: LibraryAnswer.Result?
-            if LibraryGate.isStrong(hits, question: question, related: related) {
-                result = await LibraryAnswer.answer(question, hits: hits)
-            }
+            let result = await LibraryStore.shared.answer(question, kinds: app == nil ? Set(LibraryKind.allCases) : [.file, .note],
+                                                          about: app?.localizedName)
             guard local == .thinking(question) else { return }   // you typed something else meanwhile
             guard let result else {
                 local = nil

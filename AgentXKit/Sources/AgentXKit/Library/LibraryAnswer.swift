@@ -85,8 +85,19 @@ enum LibraryAnswer {
             .replacingOccurrences(of: "\n", with: " ")
     }
 
+    /// Look a question up in the Library and answer it on this Mac, or nil: then Claude
+    /// takes it. `app`: a question about using this app, answered only from passages that name it.
+    @MainActor
+    static func ask(_ question: String, in index: LibraryIndex, kinds: Set<LibraryKind> = Set(LibraryKind.allCases), about app: String? = nil) async -> Result? {
+        let related = await LibraryQuestion.relatedWords(for: question)
+        var hits = (try? await index.search(question, related: related, kinds: kinds, limit: passages)) ?? []
+        if let app { hits = LibraryGate.about(app, hits) }
+        guard LibraryGate.isStrong(hits, question: question, related: related) else { return nil }
+        return await answer(question, hits: hits)
+    }
+
     /// The answer and its sources, or nil when the passages don't answer it
-    /// (or the on-device model isn't available): then Claude takes the question.
+    /// (or the on-device model isn't available).
     @MainActor
     static func answer(_ question: String, hits: [LibraryHit]) async -> Result? {
         guard !hits.isEmpty, LocalCommands.shared.isAvailable else { return nil }
