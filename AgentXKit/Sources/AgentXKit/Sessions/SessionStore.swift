@@ -140,6 +140,8 @@ public final class SessionStore {
     public var startBlockedReason: String?
     /// Why a ChatGPT chat can't start (not installed, not signed in), or nil.
     @ObservationIgnored var chatGPTBlockedReason: (() async -> String?)?
+    /// Your next message in a chat is on screen and about to go.
+    @ObservationIgnored var beforeFollowUp: (@MainActor (Conversation, String) async -> Void)?
     /// Where ChatGPT chats are kept (a temporary folder in tests).
     @ObservationIgnored var chatGPTFiles = ChatGPTFiles.standard
 
@@ -454,13 +456,17 @@ public final class SessionStore {
     /// Start a new assistant conversation (Mac tools on). `taint` starts it as
     /// having read untrusted content (e.g. text carried over from claude.ai).
     @discardableResult
-    public func startAssistant(prompt: String, engine: ChatEngine = .claude, taint: String? = nil, images: [JSONValue] = []) async -> Conversation {
+    func startAssistant(prompt: String, engine: ChatEngine = .claude, plan: ChatPlan? = nil, setup: ChatLevel.Setup = .init(),
+                        taint: String? = nil, images: [JSONValue] = []) async -> Conversation {
         AssistantWorkspace.prepare()
         let typed = ScreenContext.split(prompt).typed
         let title = typed.isEmpty ? ScreenContext.displayText(prompt) : typed
         let c = Conversation(id: "new-\(UUID().uuidString)", kind: .assistant, engine: engine, sessionId: nil,
                              cwd: AssistantWorkspace.path, title: String(title.prefix(80)))
         c.taint = taint
+        c.plan = plan
+        c.model = setup.model
+        c.effort = setup.effort
         c.historyLoaded = true
         conversations[c.id] = c
         assistantSelectedKey = c.id
@@ -520,7 +526,9 @@ public final class SessionStore {
             // (A process that just ended for a switch had everything here already, and may still be writing the end of it.)
             await reloadHistory(c)
         }
+        let isFollowUp = c.items.contains(where: \.isYours)
         let prompt = c.addLocalPrompt(images.isEmpty ? text : text + "\n\n(with a picture of the window)")
+        if isFollowUp { await beforeFollowUp?(c, typed) }
         do {
             if let handle = c.liveHandle {
                 try await client.call("session.send", ["handle": .string(handle), "text": .string(text),

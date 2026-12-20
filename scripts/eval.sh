@@ -3,7 +3,7 @@
 # Apple's own models. It takes a few minutes, so it isn't part of the tests.
 #
 #   scripts/eval.sh library   How well the Library finds and answers.
-#   scripts/eval.sh chats     How well Chats picks Claude or ChatGPT.
+#   scripts/eval.sh chats     How well Chats picks Claude or ChatGPT, and tells hard questions from quick ones.
 set -euo pipefail
 cd "$(dirname "$0")/../AgentXKit"
 what="${1:-library}"

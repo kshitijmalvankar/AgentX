@@ -140,7 +140,7 @@ private struct MacChatHome: View {
     /// You pressed Return, and who answers is still being worked out (about a second).
     @State private var isChoosing = false
 
-    private var engine: ChatEngine { chooser.choice(in: model.chatSituation).engine }
+    private var engine: ChatEngine { chooser.plan(in: model.chatSituation).engine }
 
     var body: some View {
         VStack(spacing: 22) {
@@ -179,7 +179,7 @@ private struct MacChatHome: View {
             .disabled(isChoosing)
             .frame(maxWidth: 640)
             // The suggestions are things to do on your Mac, so they're Claude's whoever is picked.
-            FlowSuggestions(ask: { send($0, to: .claude) })
+            FlowSuggestions(ask: { send($0) })
                 .frame(maxWidth: 640)
             Text(engine == .claude
                  ? "Calendar · Reminders · Files · Apps · Shortcuts · Mail · Notes · Messages\nReading and creating run right away; sending, deleting, moving and quitting ask you first."
@@ -201,15 +201,17 @@ private struct MacChatHome: View {
     private func ask(_ text: String) {
         isChoosing = true
         Task {
-            send(text, to: await chooser.engine(for: text, in: model.chatSituation))
+            send(text, plan: await chooser.plan(for: text, in: model.chatSituation))
             isChoosing = false
         }
     }
 
-    private func send(_ text: String, to engine: ChatEngine) {
+    /// `plan` nil: Claude, with your usual model.
+    private func send(_ text: String, plan: ChatPlan? = nil) {
+        let engine = plan?.engine ?? .claude
         let taint = engine == .claude ? carriedTaint : nil
         carriedTaint = nil
-        Task { await model.askAssistant(text, engine: engine, taint: taint) }
+        Task { await model.askAssistant(text, engine: engine, plan: plan, taint: taint) }
     }
 
     private func takeHandoff() {
@@ -231,7 +233,7 @@ private struct EnginePicker: View {
     private var store: ChatGPTStore { model.chatGPT }
 
     var body: some View {
-        let choice = chooser.choice(in: model.chatSituation)
+        let plan = chooser.plan(in: model.chatSituation), choice = plan.choice
         HStack(spacing: 10) {
             Picker("Who answers", selection: Binding { choice.engine } set: { chooser.pick = $0 }) {
                 Text(ChatEngine.claude.name).tag(ChatEngine.claude)
@@ -252,22 +254,21 @@ private struct EnginePicker: View {
                 Button("Let AgentX choose") { chooser.pick = nil }
                     .buttonStyle(.link)
                     .help("Go back to AgentX picking for this chat. Settings → Assistant has the rules.")
-            } else if !isEmpty, let why = why(choice) {
+            } else if !isEmpty, let why = why(plan) {
                 Text(why).lineLimit(1).foregroundStyle(choice.reason.needsYou ? .orange : .secondary)
             }
             Spacer(minLength: 0)
         }
         .font(.callout)
         .foregroundStyle(.secondary)
-        .animation(.snappy(duration: 0.2), value: choice)
+        .animation(.snappy(duration: 0.2), value: plan)
     }
 
     /// "About you or your Mac". When Claude's limit is used up, also when it's back.
-    private func why(_ choice: ChatRouter.Choice) -> String? {
-        guard let why = choice.why else { return nil }
-        let text = why.prefix(1).uppercased() + why.dropFirst()
+    private func why(_ plan: ChatPlan) -> String? {
+        guard let text = plan.why(model.setup(plan)) else { return nil }
         let used = model.usage.usage?.windows.first { $0.fraction >= 1 }
-        guard choice.reason.needsYou, let reset = used?.resetLabel else { return text }
+        guard plan.choice.reason.needsYou, let reset = used?.resetLabel else { return text }
         return "\(text). It \(reset)."
     }
 }

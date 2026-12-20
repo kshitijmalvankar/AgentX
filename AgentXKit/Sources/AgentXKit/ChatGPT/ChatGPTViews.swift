@@ -74,6 +74,7 @@ struct ChatChoiceSection: View {
     @AppStorage(ChatChoiceSettings.everydayKey) private var everyday = ChatChoiceSettings.Everyday.claudeFirst.rawValue
     @AppStorage(ChatChoiceSettings.limitKey) private var limit = ChatChoiceSettings.defaultLimit
     @AppStorage(ChatChoiceSettings.fallbackKey) private var fallsBack = true
+    @AppStorage(ChatChoiceSettings.modelKey) private var matchesModel = true
 
     var body: some View {
         Section {
@@ -92,6 +93,14 @@ struct ChatChoiceSection: View {
                 if everyday == ChatChoiceSettings.Everyday.claudeFirst.rawValue {
                     Picker("Switch to ChatGPT at", selection: $limit) {
                         ForEach([0.5, 0.6, 0.7, 0.8, 0.9], id: \.self) { Text("\(Int($0 * 100))% of Claude's 5-hour limit").tag($0) }
+                    }
+                }
+                Toggle(isOn: $matchesModel) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Match the model to the question")
+                        Text("A quick question gets a smaller, faster Claude model, and a hard one gets Opus with more effort. Anything about you or your Mac keeps your usual model.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }

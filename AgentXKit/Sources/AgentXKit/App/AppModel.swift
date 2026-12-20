@@ -194,6 +194,7 @@ public final class AppModel {
             self?.taskRunner.turnFinished(c, result: result)
             self?.takeOverIfOut(c)
         }
+        sessions.beforeFollowUp = { [weak self] c, text in await self?.moveUpIfNeeded(c, for: text) }
         sessions.onApprovalTimedOut = { [weak self] c in self?.automations.approvalUnanswered(c) }
         sessions.onApprovalRequested = { [weak self] request in
             NotificationManager.shared.postApproval(request)
@@ -371,18 +372,33 @@ public final class AppModel {
     /// `taint` starts a new conversation as having read untrusted content. `engine`: who answers (nil: Claude in
     /// a new chat, whoever answers now in one that's open).
     @discardableResult
-    public func askAssistant(_ prompt: String, in conversation: Conversation? = nil, engine: ChatEngine? = nil, taint: String? = nil,
-                             images: [JSONValue] = []) async -> Conversation {
+    func askAssistant(_ prompt: String, in conversation: Conversation? = nil, engine: ChatEngine? = nil, plan: ChatPlan? = nil,
+                      taint: String? = nil, images: [JSONValue] = []) async -> Conversation {
         if let conversation {
             let shared = engine.flatMap { conversation.unseen(by: $0, asking: prompt) }
             await sessions.send(prompt, in: conversation, to: engine, sharing: shared, images: images, taint: taint)
             return conversation
         }
-        return await sessions.startAssistant(prompt: prompt, engine: engine ?? .claude, taint: taint, images: images)
+        let engine = engine ?? .claude
+        return await sessions.startAssistant(prompt: prompt, engine: engine, plan: plan, setup: plan.map(setup) ?? .init(), taint: taint, images: images)
+    }
+
+    /// The model and effort a new chat starts with.
+    func setup(_ plan: ChatPlan) -> ChatLevel.Setup { plan.level.setup(plan.engine, models: plan.engine == .claude ? models : chatGPT.models) }
+
+    /// A chat that began with a quick question has a small model. When it gets personal or takes more work,
+    /// it moves up to your usual one, and stays there.
+    private func moveUpIfNeeded(_ c: Conversation, for text: String) async {
+        guard c.engine == .claude, c.plan?.level == .light, c.model != nil else { return }
+        if ChatRouter.clearTopic(text) == nil, await amountOf(text) == .quick { return }
+        guard c.plan?.level == .light else { return }
+        c.plan?.level = .usual
+        await sessions.setModel(nil, for: c)
     }
 
     /// What a question is about, worked out on this Mac.
     @ObservationIgnored var topicOf: @MainActor (String) async -> ChatRouter.Topic? = { await ChatRouter.topic(of: $0) }
+    @ObservationIgnored var amountOf: @MainActor (String) async -> ChatWork.Amount? = { await ChatWork.amount(of: $0) }
 
     /// Claude's limit ran out on this message: ChatGPT answers it instead, if it's nothing personal and
     /// nothing else of the chat has to go along. Otherwise the chat offers that, and you decide.

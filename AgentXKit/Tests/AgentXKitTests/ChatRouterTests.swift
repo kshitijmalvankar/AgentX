@@ -109,4 +109,31 @@ struct ChatsEvalTests {
         #expect(leaked.isEmpty)
         #expect(Double(right) >= 0.9 * Double(total))
     }
+
+    private struct Work: Decodable {
+        struct Question: Decodable { var question: String; var subject: ChatWork.Subject; var work: ChatWork.Amount }
+        var questions: [Question]
+    }
+
+    /// Fixtures/chats-work.json: how hard each question is, and its subject.
+    @MainActor @Test(.timeLimit(.minutes(10)))
+    func judgesHowMuchWorkAQuestionTakes() async throws {
+        let url = try #require(Bundle.module.url(forResource: "chats-work", withExtension: "json", subdirectory: "Fixtures"))
+        let questions = try JSONDecoder().decode(Work.self, from: Data(contentsOf: url)).questions
+        var right = 0, subjects = 0, tooLight: [String] = [], tooStrong = 0
+        let start = ContinuousClock.now
+        for q in questions {
+            let work = await ChatWork.amount(of: q.question), subject = await ChatWork.subject(of: q.question)
+            if work == q.work { right += 1 }
+            if subject == q.subject { subjects += 1 }
+            if q.work == .hard, work == .quick { tooLight.append(q.question) }
+            if q.work != .hard, work == .hard { tooStrong += 1 }
+        }
+        let each = (ContinuousClock.now - start) / questions.count
+        print("\n=== how hard: \(right) of \(questions.count) right, \(tooLight.count) hard ones taken for quick, \(tooStrong) others for hard · "
+              + "subject: \(subjects) of \(questions.count) · \(each.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))) each for both")
+        for question in tooLight { print("=== hard, taken for quick: \(question)") }
+        #expect(tooLight.isEmpty, "a hard question on a small model is the mistake that costs an answer")
+        #expect(Double(right) >= 0.7 * Double(questions.count) && Double(subjects) >= 0.8 * Double(questions.count))
+    }
 }

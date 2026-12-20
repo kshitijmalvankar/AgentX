@@ -35,6 +35,8 @@ enum ChatRouter {
         var claudeIsOut = false
         /// Everyday questions go to ChatGPT once this much of Claude's limit is used (0: always).
         var everydayLimit = 0.8
+        /// Settings → Assistant: a smaller model for quick questions, more thinking for hard ones.
+        var matchesModel = true
     }
 
     struct Choice: Equatable, Sendable {

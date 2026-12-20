@@ -110,6 +110,8 @@ public final class Conversation: Identifiable {
     /// When this conversation was last shown (old transcripts are unloaded).
     @ObservationIgnored var lastViewed = Date()
     public var error: String?
+    /// What AgentX made of the question that started this chat, until you change the model yourself.
+    @ObservationIgnored var plan: ChatPlan?
     /// Why Claude's plan wouldn't take your last message ("You've hit your 5-hour limit…"), until you send another.
     private(set) var refusal: String?
 

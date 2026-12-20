@@ -30,6 +30,8 @@ public struct AccountInfo: Codable, Sendable, Equatable {
 
 public struct ModelInfo: Codable, Sendable, Identifiable, Hashable {
     public var value: String
+    /// What `value` stands for right now ("opus" → "claude-opus-5-5").
+    public var resolvedModel: String?
     public var displayName: String
     public var description: String?
     /// The effort levels the model takes ("low" … "max"), when the SDK says.
