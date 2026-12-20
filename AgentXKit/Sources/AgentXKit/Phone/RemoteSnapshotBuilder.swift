@@ -69,10 +69,10 @@ enum RemoteSnapshotBuilder {
         let liveMac = store.conversations.values.filter { $0.kind == .assistant && $0.isLive }.sorted { $0.title < $1.title }
         for c in liveMac {
             seen.insert(c.id)
-            if let sid = c.sessionId { seen.insert(sid) }
+            seen.formUnion([c.claudeId, c.chatGPTId].compactMap { $0 })
             result.append(.init(id: phoneID(c), title: c.title, updated: Date(), state: state(c), isMac: true, project: label(c.engine)))
         }
-        for s in store.assistantSessions where !seen.contains(s.sessionId) {
+        for s in store.assistantSessions where !seen.contains(s.sessionId) && !(s.chatgptId.map(seen.contains) ?? false) {
             seen.insert(s.sessionId)
             let open = store.conversation(forSessionId: s.sessionId)
             result.append(.init(id: open.map(phoneID) ?? s.sessionId, title: s.title, updated: s.modifiedDate,

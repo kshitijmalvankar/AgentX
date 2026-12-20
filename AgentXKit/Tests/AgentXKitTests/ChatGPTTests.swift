@@ -90,7 +90,7 @@ struct ChatGPTTests {
         let gpt = Conversation(id: "a", kind: .assistant, engine: .chatgpt, sessionId: nil, cwd: AssistantWorkspace.path, title: "t")
         gpt.taint = "a web page"
         let sent = sessions.startParameters(for: gpt, text: "hi")
-        #expect(Set(sent.object?.keys.map { $0 } ?? []) == ["engine", "prompt", "images", "resume", "model", "effort"])
+        #expect(Set(sent.object?.keys.map { $0 } ?? []) == ["engine", "prompt", "images", "resume", "claude", "model", "effort"])
         #expect(!sent.prettyPrinted().contains("MEMORIES") && !sent.prettyPrinted().contains(NSHomeDirectory()))
         let claude = Conversation(id: "b", kind: .assistant, sessionId: nil, cwd: AssistantWorkspace.path, title: "t")
         #expect(sessions.startParameters(for: claude, text: "hi")["appendSystemPrompt"]?.string?.contains("MEMORIES") == true)

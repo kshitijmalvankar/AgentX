@@ -22,7 +22,11 @@ Today is ${date}. What you remember is older than that. For the latest, current,
 - You can't see or change anything on this Mac: no files, apps, calendar, mail, notes or commands. If the user asks for that, say that Claude can do it in AgentX.
 - If you need to ask something, ask it in your reply, never with a tool.`;
 
-export type CodexStart = { prompt?: string; resume?: string; model?: string; effort?: string };
+export type CodexStart = {
+  prompt?: string; resume?: string; model?: string; effort?: string;
+  /** A new chat that's one with this Claude session. Only noted in the chat's file, never sent. */
+  claude?: string;
+};
 
 type State = "starting" | "running" | "idle" | "ended";
 type Out = (method: string, params: any) => void;
@@ -47,6 +51,7 @@ export class CodexSession implements CodexListener {
   private toldDate = "";
   private model: string | undefined;
   private effort: string | undefined;
+  private readonly claude: string | undefined;
   private readonly service: CodexService;
   private readonly out: Out;
   private readonly onEnd: (s: CodexSession) => void;
@@ -55,6 +60,7 @@ export class CodexSession implements CodexListener {
     this.sessionId = params.resume;
     this.model = params.model;
     this.effort = params.effort;
+    this.claude = params.claude;
     this.service = service;
     this.out = out;
     this.onEnd = onEnd;
@@ -80,7 +86,7 @@ export class CodexSession implements CodexListener {
       }
       const isNew = !this.sessionId;
       this.sessionId = started.thread.id as string;
-      if (isNew) await appendToChat(this.home, this.sessionId, [{ type: "chat", version: 1, createdAt: new Date().toISOString() }]);
+      if (isNew) await appendToChat(this.home, this.sessionId, [{ type: "chat", version: 1, createdAt: new Date().toISOString(), claude: this.claude }]);
       this.out("session.started", { handle: this.handle, sessionId: this.sessionId, model: this.model });
     })();
     return this.opened;

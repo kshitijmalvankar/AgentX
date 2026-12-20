@@ -38,9 +38,16 @@ public final class Conversation: Identifiable {
     /// Stable key: the session id for existing sessions, "new-<uuid>" for new ones.
     public let id: String
     public let kind: ConversationKind
-    /// Who answers here.
-    public let engine: ChatEngine
-    public var sessionId: String?
+    /// Who answers here: the one your last message went to.
+    public private(set) var engine: ChatEngine
+    /// Your pick for the next message, if it's the other one (nothing has gone to it yet).
+    public var nextEngine: ChatEngine?
+    /// Claude's part of the chat: a Claude Code session. It stays the same one when you switch back and forth.
+    public private(set) var claudeId: String?
+    /// ChatGPT's part.
+    public private(set) var chatGPTId: String?
+    /// The chat's id in lists: Claude's, or ChatGPT's when Claude has no part in it.
+    public var sessionId: String? { claudeId ?? chatGPTId }
     public var cwd: String
     public var title: String
     public var gitBranch: String?
@@ -117,13 +124,66 @@ public final class Conversation: Identifiable {
     public var isWorking: Bool { liveState == .running || liveState == .starting || liveState == .waiting }
     public var projectName: String { (cwd as NSString).lastPathComponent }
 
-    init(id: String, kind: ConversationKind = .coding, engine: ChatEngine = .claude, sessionId: String?, cwd: String, title: String) {
+    init(id: String, kind: ConversationKind = .coding, engine: ChatEngine = .claude, sessionId: String?, chatGPTId: String? = nil,
+         cwd: String, title: String) {
         self.id = id
         self.kind = kind
         self.engine = engine
-        self.sessionId = sessionId
         self.cwd = cwd
         self.title = title
+        if engine == .chatgpt, chatGPTId == nil {
+            self.chatGPTId = sessionId
+        } else {
+            claudeId = sessionId
+            self.chatGPTId = chatGPTId
+        }
+    }
+
+    // MARK: Claude and ChatGPT in one chat
+
+    /// The process answering now got its session.
+    func started(_ id: String) {
+        if engine == .chatgpt { chatGPTId = id } else { claudeId = id }
+    }
+
+    func part(of engine: ChatEngine) -> String? { engine == .chatgpt ? chatGPTId : claudeId }
+    func has(_ id: String) -> Bool { claudeId == id || chatGPTId == id }
+
+    /// What `engine` would need to hear to join in, or nil.
+    func unseen(by engine: ChatEngine, asking question: String = "") -> SharedChat? {
+        // The one you're talking to has seen everything, unless it never got as far as starting.
+        if engine == self.engine, isLive || part(of: engine) != nil { return nil }
+        return SharedChat.unseen(by: engine, started: part(of: engine) != nil, in: items)?.asking(question)
+    }
+
+    /// Your last message, if no answer came (the limit ran out, say).
+    var unanswered: String? {
+        guard let i = items.lastIndex(where: \.isYours), case .user(let shown) = items[i].kind else { return nil }
+        let after = items[(i + 1)...]
+        let failed = after.contains { if case .result(let run) = $0.kind { run.isError } else { false } }
+        let answered = after.contains { if case .assistant = $0.kind { true } else { false } }
+        return failed || !answered ? ScreenContext.notes(in: shown).text : nil
+    }
+
+    /// Answer with `engine` from here on. Each keeps its own model and effort.
+    func change(to engine: ChatEngine) {
+        guard engine != self.engine else { return }
+        let mine = (model, effort)
+        (model, effort) = otherSettings
+        otherSettings = mine
+        self.engine = engine
+    }
+    @ObservationIgnored private var otherSettings: (String?, EffortOption?) = (nil, nil)
+
+    /// ChatGPT's answers can quote web pages, so a chat whose Claude part holds some counts as having read them.
+    static let chatGPTTaint = "what ChatGPT wrote in this chat"
+    private func noteSharedText() {
+        guard taint == nil, chatGPTId != nil else { return }
+        let marked = transcript.items.contains { item in
+            guard case .user(let shown) = item.kind, item.engine == nil else { return false }
+            return ScreenContext.notes(in: shown).notes.contains { $0.hasPrefix(SharedChat.note("")) }
+        }
+        if marked { taint = Self.chatGPTTaint }
     }
 
     func loadHistory(_ messages: [JSONValue]) {
@@ -135,6 +195,7 @@ public final class Conversation: Identifiable {
         transcript = builder
         rememberHistory(messages, count: messages.count)
         historyLoaded = true
+        noteSharedText()
     }
 
     /// Append messages that follow what's already loaded from disk.
@@ -169,12 +230,17 @@ public final class Conversation: Identifiable {
         lastHistoryUUID = nil
         rememberHistory(messages, count: messages.count)
         historyLoaded = true
+        noteSharedText()
     }
 
-    func addLocalPrompt(_ text: String) {
-        transcript.addLocalUserText(text)
+    @discardableResult
+    func addLocalPrompt(_ text: String) -> String {
         hasLiveItems = true
+        return transcript.addLocalUserText(text, to: engine == .chatgpt ? .chatgpt : nil)
     }
+
+    /// Take back a message that couldn't be sent.
+    func removeLocalPrompt(_ id: String) { transcript.remove(id) }
 
     func addNotice(_ text: String, isError: Bool = false) {
         transcript.addNotice(text, isError: isError)
@@ -239,7 +305,7 @@ public final class Conversation: Identifiable {
 extension TranscriptBuilder {
     mutating func appendExisting(_ item: TranscriptItem) {
         switch item.kind {
-        case .user(let text): addLocalUserText(text)
+        case .user(let text): addLocalUserText(text, to: item.engine)
         case .notice(let text, let isError): addNotice(text, isError: isError)
         default: break
         }

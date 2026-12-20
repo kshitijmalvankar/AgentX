@@ -371,15 +371,17 @@ public final class AppModel {
     var chatSituation: ChatRouter.Situation { .now(claude: usage.usage, chatGPTReady: chatGPT.isReady) }
 
     /// Ask the assistant something (the Mac side of Chats and the launcher), or ChatGPT.
-    /// `taint` starts a new conversation as having read untrusted content.
+    /// `taint` starts a new conversation as having read untrusted content. `engine`: who answers (nil: Claude in
+    /// a new chat, whoever answers now in one that's open).
     @discardableResult
-    public func askAssistant(_ prompt: String, in conversation: Conversation? = nil, engine: ChatEngine = .claude, taint: String? = nil,
+    public func askAssistant(_ prompt: String, in conversation: Conversation? = nil, engine: ChatEngine? = nil, taint: String? = nil,
                              images: [JSONValue] = []) async -> Conversation {
         if let conversation {
-            await sessions.send(prompt, in: conversation, images: images, taint: taint)
+            let shared = engine.flatMap { conversation.unseen(by: $0, asking: prompt) }
+            await sessions.send(prompt, in: conversation, to: engine, sharing: shared, images: images, taint: taint)
             return conversation
         }
-        return await sessions.startAssistant(prompt: prompt, engine: engine, taint: taint, images: images)
+        return await sessions.startAssistant(prompt: prompt, engine: engine ?? .claude, taint: taint, images: images)
     }
 
     public func reloadAccount() async {
@@ -412,7 +414,7 @@ public final class AppModel {
     /// optionally with Remote Control so it continues from the Claude phone app.
     public func openTerminal(for c: Conversation, remoteControl: Bool) {
         guard let claude = client.paths?.claude else { return }
-        var args = c.sessionId.map { ["--resume", $0] } ?? []
+        var args = c.claudeId.map { ["--resume", $0] } ?? []
         if remoteControl { args += ["--remote-control", String(c.title.prefix(50))] }
         terminals.start(id: c.id, executable: claude, arguments: args, directory: c.cwd,
                         environment: terminalEnvironment, remoteControl: remoteControl)
@@ -490,7 +492,7 @@ public final class AppModel {
             switch item.kind {
             case .user(let text): parts.append("**Me:** \(text)")
             case .assistant(let text) where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-                parts.append("**Claude (on my Mac):** \(text)")
+                parts.append("**\(item.engine == .chatgpt ? "ChatGPT" : "Claude (on my Mac)"):** \(text)")
             default: break
             }
         }
@@ -538,8 +540,8 @@ public final class AppModel {
     }
 
     public func openSession(_ key: String) {
-        let c = sessions.conversations[key] ?? sessions.conversations.values.first { $0.sessionId == key }
-        if c?.kind == .assistant || sessions.assistantSessions.contains(where: { $0.sessionId == key }) {
+        let c = sessions.conversations[key] ?? sessions.conversation(forSessionId: key)
+        if c?.kind == .assistant || sessions.summary(key)?.isAssistant == true {
             sidebar = .chats
             claudeMode = .mac
             sessions.selectAssistant(key)

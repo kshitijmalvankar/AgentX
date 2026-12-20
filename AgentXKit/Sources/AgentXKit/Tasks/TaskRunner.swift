@@ -51,7 +51,8 @@ final class TaskRunner {
     init(store: TaskStore, sessions: SessionStore?) {
         self.store = store
         self.sessions = sessions
-        send = { [weak sessions] text, c in await sessions?.send(text, in: c) }
+        // Long tasks are Claude's, also in a chat that ChatGPT answered last.
+        send = { [weak sessions] text, c in await sessions?.send(text, in: c, to: .claude, sharing: c.unseen(by: .claude)) }
     }
 
     // MARK: Starting

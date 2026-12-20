@@ -394,7 +394,8 @@ final class LauncherController {
             let c: Conversation
             if let conversation {
                 c = conversation
-                await model.askAssistant(prompt, in: conversation, taint: taint, images: images)
+                // Always Claude, also when ChatGPT answered last: what's on your screen may go along.
+                await model.askAssistant(prompt, in: conversation, engine: .claude, taint: taint, images: images)
             } else {
                 c = await model.askAssistant(prompt, taint: taint, images: images)
                 conversationID = c.id

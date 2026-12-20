@@ -18,6 +18,9 @@ struct ConversationView: View {
 
     @State private var tab: Tab = .chat
     @State private var draft = ""
+    /// What the assistant you're about to write to hasn't seen, and whether it gets that.
+    @State private var unseen: SharedChat?
+    @State private var share = true
     @State private var showTaskSheet = false
 
     private var store: SessionStore { model.sessions }
@@ -38,11 +41,20 @@ struct ConversationView: View {
                 if let terminal, terminal.isRunning {
                     TerminalHostedNote(phoneSync: terminal.remoteControl) { tab = .terminal }
                 } else {
-                    Composer(text: $draft, isWorking: conversation.isWorking, recipient: conversation.engine.name,
-                             send: { text in Task { await store.send(text, in: conversation) } },
+                    ChatSwitchCard(conversation: conversation, draft: $draft, unseen: unseen, share: $share)
+                    Composer(text: $draft, isWorking: conversation.isWorking, recipient: next.name, send: send,
                              stop: { Task { await store.interrupt(conversation) } }) {
-                        SessionControls(conversation: conversation)
+                        HStack(spacing: 14) {
+                            if EngineSwitch.isShown(for: conversation, chatGPTReady: model.chatGPT.isReady) { EngineSwitch(conversation: conversation) }
+                            // The other one's model and effort come back once it has answered.
+                            if conversation.nextEngine == nil { SessionControls(conversation: conversation) }
+                        }
                     }
+                    .onChange(of: [next.rawValue, String(conversation.items.count), String(conversation.isLive)], initial: true) {
+                        unseen = conversation.unseen(by: next)
+                    }
+                    .onChange(of: next) { share = true }
+                    .task(id: model.chatGPT.setup) { if conversation.kind == .assistant { await model.chatGPT.refreshIfNeeded() } }
                 }
             case .plan:
                 PlanTab(conversation: conversation)
@@ -54,6 +66,18 @@ struct ConversationView: View {
         .navigationTitle(conversation.title)
         .navigationSubtitle(isChatGPT ? "ChatGPT" : conversation.kind == .assistant ? "On this Mac" : conversation.cwd.abbreviatingHome)
         .sheet(isPresented: $showTaskSheet) { TaskSheet(conversation: conversation) }
+    }
+
+    /// Who gets your next message.
+    private var next: ChatEngine { conversation.nextEngine ?? conversation.engine }
+
+    private func send(_ text: String) {
+        // Exactly what the card shows.
+        let shared = share ? unseen?.asking(text) : nil
+        Task {
+            let sent = await store.send(text, in: conversation, to: next, sharing: shared)
+            if !sent, draft.isEmpty { draft = text }
+        }
     }
 
     private var hasActiveTask: Bool {
@@ -215,11 +239,11 @@ struct TranscriptView: View {
                     if conversation.isLoadingHistory && conversation.items.isEmpty {
                         ProgressView("Loading history…").frame(maxWidth: .infinity).padding(.top, 40)
                     }
-                    let items = conversation.items
+                    let items = conversation.items, both = conversation.claudeId != nil && conversation.chatGPTId != nil
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         // Finished rows don't change: skip re-rendering them (Markdown is costly).
                         VStack(alignment: .leading, spacing: 6) {
-                            if Self.isFirst(item, after: index == 0 ? nil : items[index - 1]) { EngineMark(engine: item.engine ?? .claude) }
+                            if Self.isFirst(item, after: index == 0 ? nil : items[index - 1], both: both) { EngineMark(engine: item.engine ?? .claude) }
                             TranscriptRow(item: item, cwd: conversation.cwd).equatable()
                         }
                         .arrives(distance: 8, enabled: settledFor == conversation.id && index >= settledCount)
@@ -263,10 +287,14 @@ struct TranscriptView: View {
         settledCount = conversation.isLoadingHistory ? Int.max : conversation.items.count
     }
 
-    /// ChatGPT's name goes above the first thing it did after your message.
-    static func isFirst(_ item: TranscriptItem, after previous: TranscriptItem?) -> Bool {
-        guard item.engine == .chatgpt, !item.isYours else { return false }
-        return previous?.engine != .chatgpt || previous?.isYours == true
+    /// ChatGPT's name goes above the first thing it did after your message. In a chat with `both`, Claude's does too.
+    static func isFirst(_ item: TranscriptItem, after previous: TranscriptItem?, both: Bool = false) -> Bool {
+        switch item.kind {
+        case .user: return false
+        case .notice, .result: guard item.engine == .chatgpt else { return false }
+        default: guard item.engine == .chatgpt || both else { return false }
+        }
+        return previous == nil || previous?.engine != item.engine || previous?.isYours == true
     }
 
     static func gap(after previous: TranscriptKind, before item: TranscriptKind) -> CGFloat {
@@ -316,8 +344,8 @@ private struct LiveTail: View {
     var body: some View {
         Group {
             if !conversation.draftText.isEmpty {
-                if conversation.engine == .chatgpt, conversation.items.last?.isYours == true {
-                    EngineMark(engine: .chatgpt).padding(.top, 22).padding(.bottom, -6)
+                if conversation.engine == .chatgpt || conversation.chatGPTId != nil, conversation.items.last?.isYours == true {
+                    EngineMark(engine: conversation.engine).padding(.top, 22).padding(.bottom, -6)
                 }
                 Text(conversation.draftText)
                     .font(.system(size: 14))

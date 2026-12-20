@@ -89,8 +89,10 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Hashable {
     public var tag: String?
     public var createdAt: Double?
     public var archived: Bool?
-    /// Who answers in this chat (missing: Claude).
+    /// Who answers in this chat, or who was last (missing: Claude).
     public var engine: ChatEngine?
+    /// ChatGPT's part, when the chat has one from each (`sessionId` is Claude's then).
+    public var chatgptId: String?
     /// Set when AgentX is currently running this session.
     public var liveHandle: String?
     public var liveState: String?
@@ -99,6 +101,11 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Hashable {
     public var title: String { customTitle ?? summary }
     public var modifiedDate: Date { Date(timeIntervalSince1970: lastModified / 1000) }
     public var projectName: String { cwd.map { ($0 as NSString).lastPathComponent } ?? "Unknown project" }
+    /// Both have answered in this chat.
+    public var isShared: Bool { chatgptId != nil }
+    func has(_ id: String) -> Bool { sessionId == id || chatgptId == id }
+    var claudePart: String? { engine == .chatgpt && chatgptId == nil ? nil : sessionId }
+    var chatGPTPart: String? { chatgptId ?? (engine == .chatgpt ? sessionId : nil) }
     /// Shown in Chats, not in Sessions.
     public var isAssistant: Bool { engine == .chatgpt || cwd == AssistantWorkspace.path }
 }

@@ -17,9 +17,9 @@ final class LocalTitles {
 
     subscript(sessionId: String) -> String? { titles[sessionId] }
 
-    /// Title a new conversation from its first message (once).
+    /// Title a new conversation from its first message (once: not again when the other assistant joins in).
     func make(for c: Conversation) {
-        guard let sessionId = c.sessionId, titles[sessionId] == nil, LocalCommands.shared.isAvailable,
+        guard let sessionId = c.sessionId, c.claudeId == nil || c.chatGPTId == nil, titles[sessionId] == nil, LocalCommands.shared.isAvailable,
               let first = c.items.first(where: { if case .user = $0.kind { true } else { false } }),
               case .user(let shown) = first.kind else { return }
         let text = ScreenContext.notes(in: shown).text

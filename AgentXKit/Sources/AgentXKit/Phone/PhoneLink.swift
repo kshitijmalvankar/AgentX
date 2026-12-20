@@ -427,7 +427,7 @@ public final class PhoneLink {
             if !c.historyLoaded, !c.isLoadingHistory, c.sessionId != nil { await store.loadHistory(c) }
             return c
         }
-        guard let summary = store.sessions.first(where: { $0.sessionId == id }) else { return nil }
+        guard let summary = store.summary(id) else { return nil }
         let c = store.open(summary)
         for _ in 0..<100 where !c.historyLoaded { try? await Task.sleep(for: .milliseconds(50)) }
         return c

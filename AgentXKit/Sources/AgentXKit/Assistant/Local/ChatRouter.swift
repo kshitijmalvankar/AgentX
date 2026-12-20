@@ -107,6 +107,11 @@ enum ChatRouter {
         return nil
     }
 
+    /// Asks for something on your Mac, which only Claude can see or do.
+    static func needsMac(_ text: String) -> Bool {
+        [macWords, macOrder].contains { text.lowercased().range(of: $0, options: .regularExpression) != nil }
+    }
+
     /// Things on your Mac, or that Claude's Mac tools do.
     private static let macWords = #"\b(calendar|reminders?|remind me|inbox|e-?mails?|mailbox|voicemails?|appointments?|meetings?|downloads?|downloaded|desktop|folders?|screenshots?|on (my|this|the) (mac|computer|laptop|screen)|this (mac|computer|laptop|file|folder|screen|window)|the files?|my files?|clipboard|wi-?fi|bluetooth|dark mode|the volume|remember (about|that|when|me)|shortcuts?|apple notes|my notes?|contacts?|text (?!is|to speech)\p{L}+ (that|to|about)|(message|call|ring|tell) (my|mum|mom|dad))\b"#
 

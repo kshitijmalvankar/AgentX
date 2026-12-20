@@ -36,7 +36,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { AsyncQueue } from "./asyncQueue.ts";
 import { codexService } from "./codex.ts";
-import { listChats, readChat } from "./codexChats.ts";
+import { inOneList, inOrder, linkToClaude, listChats, readChat, type Row } from "./codexChats.ts";
 import { CodexSession } from "./codexSession.ts";
 import { datedByLastMessage } from "./lastActivity.ts";
 import { agentxServer, askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
@@ -105,6 +105,9 @@ let trustedToolSet: ReadonlySet<string> = new Set();
 type StartParams = {
   /** Who answers: Claude Code, or ChatGPT through Codex (which gets none of the options below but the text, model and effort). */
   engine?: "claude" | "chatgpt";
+  /** The ChatGPT chat that a new Claude session is one chat with, or the other way around (see codexChats.ts). */
+  chatgpt?: string;
+  claude?: string;
   /** "assistant" adds the Mac tools (mcp__agentx__*) and reads across your home folder. */
   kind?: "coding" | "assistant";
   cwd: string;
@@ -287,6 +290,10 @@ class LiveSession {
       this.known.add(message.uuid);
     }
     if (message.type === "system" && message.subtype === "init") {
+      const { chatgpt, resume } = this.params;
+      if (chatgpt && !resume && !this.sessionId && codexService.home) {
+        linkToClaude(codexService.home, chatgpt, message.session_id).catch((err) => log("couldn't join the two parts of a chat:", err.message));
+      }
       this.sessionId = message.session_id;
       notify("session.started", { handle: this.handle, sessionId: message.session_id, model: message.model, permissionMode: message.permissionMode });
     } else if (message.type === "system" && message.subtype === "status" && message.permissionMode) {
@@ -574,8 +581,15 @@ export function registerSessionHandlers(): void {
     const sessions = await datedByLastMessage(await listSessions({ dir: p.dir, limit: p.limit, offset: p.offset }));
     const running = new Map([...live.values(), ...liveChatGPT.values()].filter((s) => s.sessionId).map((s) => [s.sessionId!, s]));
     const chats = p.dir || !codexService.home ? [] : await listChats(codexService.home);
-    const all = chats.length ? [...sessions, ...chats].sort((a, b) => b.lastModified - a.lastModified) : sessions;
-    return all.map((s) => ({ ...s, liveHandle: running.get(s.sessionId)?.handle, liveState: running.get(s.sessionId)?.state }));
+    // A chat's Claude part can be older than the sessions asked for.
+    const known = new Set(sessions.map((s) => s.sessionId));
+    const older = sessions.length < (p.limit ?? Infinity) ? [] : chats.flatMap((c) => (c.claude && !known.has(c.claude) ? [c.claude] : []));
+    const found = (await Promise.all(older.map((id) => getSessionInfo(id).catch(() => undefined)))).filter((s) => s !== undefined);
+    const all: Row[] = chats.length ? inOneList([...sessions, ...(await datedByLastMessage(found))], chats) : sessions;
+    return all.map((s) => {
+      const live = running.get(s.sessionId) ?? (s.chatgptId ? running.get(s.chatgptId) : undefined);
+      return { ...s, liveHandle: live?.handle, liveState: live?.state };
+    });
   });
 
   handle("sessions.info", async (p: { sessionId: string; dir?: string }) => {
@@ -583,16 +597,20 @@ export function registerSessionHandlers(): void {
     return info ? (await datedByLastMessage([info]))[0] : info;
   });
 
-  handle("sessions.messages", (p: { sessionId: string; dir?: string; limit?: number; offset?: number; engine?: string }) =>
-    p.engine === "chatgpt" ? readChat(codexService.home ?? "", p.sessionId, p.offset ?? 0) : getSessionMessages(p.sessionId, { dir: p.dir, limit: p.limit, offset: p.offset }),
-  );
+  // `sessionId` is Claude's part and `chatgptId` is ChatGPT's. A chat with both comes back as one.
+  handle("sessions.messages", async (p: { sessionId?: string | null; chatgptId?: string | null; dir?: string; limit?: number; offset?: number }) => {
+    if (!p.chatgptId) return getSessionMessages(p.sessionId!, { dir: p.dir, limit: p.limit, offset: p.offset });
+    const chatgpt = await readChat(codexService.home ?? "", p.chatgptId);
+    const claude = p.sessionId ? await getSessionMessages(p.sessionId, { dir: p.dir }) : [];
+    return inOrder(claude, chatgpt).slice(p.offset ?? 0);
+  });
 
   handle("session.start", (raw: StartParams) => {
     const p = withoutNulls(raw);
     if (p.engine === "chatgpt") {
       if (p.images?.length) throw new Error("Pictures can't be sent to ChatGPT from AgentX yet.");
       if (!codexService.isAvailable) throw new Error("ChatGPT isn't connected. Open Settings → Account.");
-      const chat = new CodexSession({ resume: p.resume, model: p.model, effort: p.effort }, (s) => liveChatGPT.delete(s.handle));
+      const chat = new CodexSession({ resume: p.resume, model: p.model, effort: p.effort, claude: p.claude }, (s) => liveChatGPT.delete(s.handle));
       liveChatGPT.set(chat.handle, chat);
       if (p.prompt?.trim()) chat.send(p.prompt);
       return { handle: chat.handle, sessionId: chat.sessionId };

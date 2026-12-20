@@ -185,7 +185,7 @@ public final class SessionStore {
             } else {
                 reloadIfChangedElsewhere(existing)
             }
-        } else if let summary = sessions.first(where: { $0.sessionId == key }) {
+        } else if let summary = summary(key) {
             open(summary)
         }
         unloadOldTranscripts()
@@ -232,8 +232,14 @@ public final class SessionStore {
         return codingSessions.compactMap(\.cwd).filter { seen.insert($0).inserted }
     }
 
+    /// By Claude's session id or ChatGPT's chat id.
     func conversation(forSessionId id: String) -> Conversation? {
-        conversations.values.first { $0.sessionId == id }
+        conversations.values.first { $0.has(id) }
+    }
+
+    /// The row for a Claude session id or a ChatGPT chat id.
+    func summary(_ id: String) -> SessionSummary? {
+        sessions.first { $0.has(id) }
     }
 
     private func conversation(forHandle handle: String) -> Conversation? {
@@ -254,7 +260,7 @@ public final class SessionStore {
             // Titles written on this Mac win over the first line of the conversation.
             sessions = try await client.call("sessions.list", ["limit": 500], as: [SessionSummary].self).map { summary in
                 var s = summary
-                if s.customTitle == nil, let title = titleOverride(s.sessionId) { s.customTitle = title }
+                if s.customTitle == nil, let title = titleOverride(s.sessionId) ?? s.chatgptId.flatMap(titleOverride) { s.customTitle = title }
                 return s
             }
             refreshError = nil
@@ -276,7 +282,7 @@ public final class SessionStore {
     /// loaded it (Terminal, the Claude app, ...), show the newest version.
     private func reloadIfChangedElsewhere(_ c: Conversation) {
         guard !c.isLive, !c.isLoadingHistory, c.historyLoaded, let id = c.sessionId,
-              let summary = sessions.first(where: { $0.sessionId == id }) else { return }
+              let summary = summary(id) else { return }
         guard let loaded = c.lastModified, summary.modifiedDate.timeIntervalSince(loaded) > 1 else { return }
         c.lastModified = summary.modifiedDate
         Task { await reloadHistory(c) }
@@ -328,7 +334,8 @@ public final class SessionStore {
             return existing
         }
         let kind: ConversationKind = summary.isAssistant ? .assistant : .coding
-        let c = Conversation(id: summary.sessionId, kind: kind, engine: summary.engine ?? .claude, sessionId: summary.sessionId, cwd: summary.cwd ?? NSHomeDirectory(), title: summary.title)
+        let c = Conversation(id: summary.sessionId, kind: kind, engine: summary.engine ?? .claude, sessionId: summary.sessionId, chatGPTId: summary.chatgptId,
+                             cwd: summary.cwd ?? NSHomeDirectory(), title: summary.title)
         c.gitBranch = summary.gitBranch
         c.lastModified = summary.modifiedDate
         conversations[c.id] = c
@@ -336,13 +343,18 @@ public final class SessionStore {
         return c
     }
 
+    /// A chat's messages, from Claude's part, ChatGPT's, or both in order.
+    private func messages(of c: Conversation, from offset: Int? = nil) async throws -> [JSONValue] {
+        try await client.call("sessions.messages", ["sessionId": .optional(c.claudeId), "chatgptId": .optional(c.chatGPTId),
+                                                    "dir": .string(c.cwd), "offset": offset.map { .number(Double($0)) } ?? .null]).array ?? []
+    }
+
     public func loadHistory(_ c: Conversation) async {
-        guard let sessionId = c.sessionId, !c.isLoadingHistory else { return }
+        guard c.sessionId != nil, !c.isLoadingHistory else { return }
         c.isLoadingHistory = true
         defer { c.isLoadingHistory = false }
         do {
-            let messages = try await client.call("sessions.messages", ["sessionId": .string(sessionId), "dir": .string(c.cwd), "engine": .string(c.engine.rawValue)]).array ?? []
-            c.loadHistory(messages)
+            c.loadHistory(try await messages(of: c))
         } catch {
             c.error = "Couldn't load history: \(error.localizedDescription)"
         }
@@ -352,19 +364,16 @@ public final class SessionStore {
     /// When nothing was added live, only the new messages are fetched (checked
     /// against the last one already loaded); otherwise it's a full reload.
     public func reloadHistory(_ c: Conversation) async {
-        guard let sessionId = c.sessionId else { return }
+        guard c.sessionId != nil else { return }
         do {
             if !c.hasLiveItems, c.historyLoaded, c.historyCount > 0, let last = c.lastHistoryUUID {
-                let tail = try await client.call("sessions.messages", [
-                    "sessionId": .string(sessionId), "dir": .string(c.cwd), "engine": .string(c.engine.rawValue), "offset": .number(Double(c.historyCount - 1)),
-                ]).array ?? []
+                let tail = try await messages(of: c, from: c.historyCount - 1)
                 if tail.first?["uuid"]?.string == last {
                     c.appendHistory(Array(tail.dropFirst()))
                     return
                 }
             }
-            let messages = try await client.call("sessions.messages", ["sessionId": .string(sessionId), "dir": .string(c.cwd), "engine": .string(c.engine.rawValue)]).array ?? []
-            c.replaceHistory(messages)
+            c.replaceHistory(try await messages(of: c))
         } catch {
             c.error = "Couldn't reload history: \(error.localizedDescription)"
         }
@@ -462,11 +471,37 @@ public final class SessionStore {
     /// `images`: pictures sent with the message ({mediaType, data}). `taint`: the
     /// message carries untrusted content (what's on screen), so the conversation
     /// is guarded from here on.
-    public func send(_ text: String, in c: Conversation, images: [JSONValue] = [], taint: String? = nil) async {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+    ///
+    /// `engine`: the other assistant takes over from this message on (nil: whoever
+    /// answers now), and `shared` is what it gets of the chat so far. The caller
+    /// decides what that is: for ChatGPT it's what you saw on screen. Returns
+    /// false if the other one couldn't take over: nothing has changed then.
+    @discardableResult
+    public func send(_ text: String, in c: Conversation, images: [JSONValue] = [], taint: String? = nil) async -> Bool {
+        await send(text, in: c, to: nil, sharing: nil, images: images, taint: taint)
+    }
+
+    @discardableResult
+    func send(_ text: String, in c: Conversation, to engine: ChatEngine?, sharing shared: SharedChat?, images: [JSONValue] = [], taint: String? = nil) async -> Bool {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return true }
+        let before = c.engine, switches = engine.map { $0 != before } ?? false, wasLive = c.isLive
         c.error = nil
-        if let taint, c.taint == nil { c.taint = taint }
+        if switches, let engine {
+            if c.isWorking {
+                c.error = "\(before.name) is still answering. Stop it or wait, then ask \(engine.name)."
+                return false
+            }
+            if let blocked = await blockedReason(engine) {
+                c.error = blocked
+                return false
+            }
+            // One process at a time. Each assistant's part goes on from where it was.
+            await endProcess(c)
+            c.change(to: engine)
+        }
+        let text = shared?.prompt(with: typed) ?? typed
+        if let taint = taint ?? (shared != nil && c.engine == .claude ? Conversation.chatGPTTaint : nil), c.taint == nil { c.taint = taint }
         if let handle = c.liveHandle, c.liveState == .idle {
             let stale = (try? await client.call("session.isStale", ["handle": .string(handle)]))?["stale"]?.bool ?? false
             if stale {
@@ -476,10 +511,11 @@ public final class SessionStore {
                 await reloadHistory(c)
                 c.addNotice("Picked up newer messages from another app.")
             }
-        } else if !c.isLive, c.sessionId != nil {
+        } else if !c.isLive, c.sessionId != nil, !wasLive {
+            // (A process that just ended for a switch had everything here already, and may still be writing the end of it.)
             await reloadHistory(c)
         }
-        c.addLocalPrompt(images.isEmpty ? text : text + "\n\n(with a picture of the window)")
+        let prompt = c.addLocalPrompt(images.isEmpty ? text : text + "\n\n(with a picture of the window)")
         do {
             if let handle = c.liveHandle {
                 try await client.call("session.send", ["handle": .string(handle), "text": .string(text),
@@ -487,28 +523,38 @@ public final class SessionStore {
                 c.liveState = .running
             } else {
                 c.liveState = .starting
-                if c.engine == .chatgpt {
-                    if let blocked = await chatGPTBlockedReason?() { throw AgentError.remote(blocked) }
-                } else {
-                    await beforeStart?()
-                    if let blocked = startBlockedReason { throw AgentError.remote(blocked) }
-                }
+                if !switches, let blocked = await blockedReason(c.engine) { throw AgentError.remote(blocked) }
                 let result = try await client.call("session.start", startParameters(for: c, text: text, images: images))
                 c.liveHandle = result["handle"]?.string
                 c.liveState = .running
             }
+            if switches { c.nextEngine = nil }
         } catch {
             c.liveState = c.liveHandle == nil ? nil : c.liveState
             c.error = error.localizedDescription
+            guard switches else { return true }
+            c.removeLocalPrompt(prompt)
+            c.change(to: before)
+            return false
         }
+        return true
+    }
+
+    /// Why this assistant can't start now, or nil.
+    private func blockedReason(_ engine: ChatEngine) async -> String? {
+        if engine == .chatgpt { return await chatGPTBlockedReason?() }
+        await beforeStart?()
+        return startBlockedReason
     }
 
     /// What a new process for `c` starts with. ChatGPT gets the message and the model settings,
     /// never the assistant's instructions, your memories or Library, or a folder on this Mac.
+    /// The other part's id only goes into AgentX's own note of which two belong together.
     func startParameters(for c: Conversation, text: String, images: [JSONValue] = []) -> JSONValue {
         if c.engine == .chatgpt {
             return ["engine": .string(c.engine.rawValue), "prompt": .string(text), "images": .array(images),
-                    "resume": .optional(c.sessionId), "model": .optional(c.model), "effort": .optional(c.effort?.rawValue)]
+                    "resume": .optional(c.chatGPTId), "claude": .optional(c.chatGPTId == nil ? c.claudeId : nil),
+                    "model": .optional(c.model), "effort": .optional(c.effort?.rawValue)]
         }
         return [
             "kind": .string(c.kind.rawValue),
@@ -520,7 +566,8 @@ public final class SessionStore {
             "cwd": .string(c.cwd),
             "prompt": .string(text),
             "images": .array(images),
-            "resume": .optional(c.sessionId),
+            "resume": .optional(c.claudeId),
+            "chatgpt": .optional(c.claudeId == nil ? c.chatGPTId : nil),
             "model": .optional(c.model),
             "permissionMode": .string(c.permissionMode.rawValue),
             "effort": .optional(c.effort?.rawValue),
@@ -595,22 +642,24 @@ public final class SessionStore {
     /// stopped first. A conversation that never got a session id just closes.
     func trash(_ key: String) async throws {
         let c = conversations[key] ?? conversation(forSessionId: key)
-        let sessionId = c?.sessionId ?? (sessions.contains { $0.sessionId == key } ? key : nil)
+        let row = summary(c?.sessionId ?? key)
+        let claudeId = c?.claudeId ?? row?.claudePart, chatGPTId = c?.chatGPTId ?? row?.chatGPTPart
+        let sessionId = claudeId ?? chatGPTId
         if let c, c.isLive {
             await stop(c)
             for _ in 0..<50 where c.isLive { try? await Task.sleep(for: .milliseconds(100)) }
         }
         if let sessionId {
-            let isChatGPT = (c?.engine ?? sessions.first { $0.sessionId == sessionId }?.engine) == .chatgpt
-            let files = isChatGPT ? chatGPTFiles.locate(sessionId) : SessionFiles.locate(sessionId, in: projectsDirectory)
+            // Both parts, when Claude and ChatGPT have both answered.
+            let files = (claudeId.map { SessionFiles.locate($0, in: projectsDirectory) } ?? []) + (chatGPTId.map(chatGPTFiles.locate) ?? [])
             guard !files.isEmpty else {
-                throw ToolError("Couldn't find this conversation's files in \(isChatGPT ? "AgentX's ChatGPT folder" : "~/.claude/projects").")
+                throw ToolError("Couldn't find this conversation's files in \(claudeId == nil ? "AgentX's ChatGPT folder" : "~/.claude/projects").")
             }
             for url in files { try moveToTrash(url) }
-            sessions.removeAll { $0.sessionId == sessionId }
+            sessions.removeAll { $0.has(sessionId) }
         }
         if let c { conversations.removeValue(forKey: c.id) }
-        for k in [key, c?.id, sessionId].compactMap({ $0 }) {
+        for k in [key, c?.id, claudeId, chatGPTId].compactMap({ $0 }) {
             if assistantSelectedKey == k { assistantSelectedKey = nil }
             if selectedKey == k { selectedKey = nil }
         }
@@ -719,7 +768,7 @@ public final class SessionStore {
         switch method {
         case "session.started":
             guard let c = conversation(forHandle: handle) else { return }
-            c.sessionId = params["sessionId"]?.string ?? c.sessionId
+            if let id = params["sessionId"]?.string { c.started(id) }
             c.model = params["model"]?.string ?? c.model
             if let mode = params["permissionMode"]?.string.flatMap(PermissionModeOption.init) { c.permissionMode = mode }
             onSessionStarted?(c)

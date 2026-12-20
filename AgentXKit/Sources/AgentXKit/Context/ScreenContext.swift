@@ -88,7 +88,9 @@ public struct ScreenContext: Equatable, Sendable {
 
     /// A prompt split into what you typed and a short note on what was shared
     /// from your screen (nil if it carries no screen block).
+    /// The chat so far (SharedChat), shared with the other assistant, isn't something you typed either.
     public static func split(_ prompt: String) -> (typed: String, shared: String?) {
+        let prompt = SharedChat.split(prompt).typed
         guard let start = prompt.range(of: blockStart),
               let end = prompt.range(of: "</untrusted>", range: start.upperBound..<prompt.endIndex) else { return (prompt, nil) }
         let lines = prompt[start.upperBound..<end.lowerBound].split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -97,12 +99,13 @@ public struct ScreenContext: Equatable, Sendable {
         return (rest.trimmingCharacters(in: .whitespacesAndNewlines), sharedNote(lines))
     }
 
-    /// A user message as it should be shown: the screen block becomes a note
+    /// A user message as it should be shown: the screen block and the chat so far become notes
     /// saying what was shared ("Shared from Safari: selected text “…”, tab “…”").
     public static func displayText(_ prompt: String) -> String {
         let (typed, shared) = split(prompt)
-        guard let shared else { return prompt }
-        return typed.isEmpty ? "(\(shared))" : typed + "\n\n(\(shared))"
+        let notes = [shared, SharedChat.split(prompt).note].compactMap { $0 }
+        guard !notes.isEmpty else { return prompt }
+        return ([typed].filter { !$0.isEmpty } + notes.map { "(\($0))" }).joined(separator: "\n\n")
     }
 
     /// A shown message split into what you wrote and the notes AgentX added

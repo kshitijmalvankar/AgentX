@@ -135,7 +135,7 @@ struct TaskRunnerTests {
         let h = Harness()
         defer { h.cleanUp() }
         let c = try #require(await h.runner.start(kind: .coding, cwd: "/tmp/q", goal: "Port the tests", limits: .init()))
-        c.sessionId = "session-1"
+        c.started("session-1")
         h.runner.sessionStarted(c)
         h.runner.pauseForQuit()
         #expect(h.store.tasks.first?.status == .paused(reason: "AgentX was closed", resumeOnLaunch: true))
@@ -159,7 +159,7 @@ struct TaskRunnerTests {
         let h = Harness()
         defer { h.cleanUp() }
         let c = try #require(await h.runner.start(kind: .coding, cwd: "/tmp/c", goal: "Upgrade deps", limits: .init()))
-        c.sessionId = "session-2"
+        c.started("session-2")
         h.runner.sessionStarted(c)
         // AgentX crashed: the task is still marked working when it starts again.
         let store = TaskStore(directory: h.dir)

@@ -224,7 +224,7 @@ struct PhoneLinkTests {
         #expect(first.isWorking)
 
         // Claude Code names the session and finishes the turn.
-        c.sessionId = "session-abc"
+        c.started("session-abc")
         c.liveState = .idle
         let done = try await nextTranscript(phone)
         #expect(done.conversationID == "new-1", "updates keep the id the phone is watching")

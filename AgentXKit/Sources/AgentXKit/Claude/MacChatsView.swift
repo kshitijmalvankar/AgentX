@@ -34,6 +34,8 @@ struct MacChatsView: View {
         } message: {
             Text(pendingIsChatGPT
                  ? "It's removed from AgentX, with its pictures. You can put it back from the Trash. Chats on chatgpt.com aren't affected."
+                 : pendingIsShared
+                 ? "It's removed from AgentX, with ChatGPT's pictures, and from Claude Code's history on this Mac. You can put it back from the Trash. Chats on claude.ai and chatgpt.com aren't affected."
                  : "It's removed from AgentX and from Claude Code's history on this Mac. You can put it back from the Trash. Chats on claude.ai aren't affected.")
         }
     }
@@ -41,8 +43,15 @@ struct MacChatsView: View {
 
 private extension MacChatsView {
     var pendingIsChatGPT: Bool {
-        guard let key = model.pendingTrash?.key else { return false }
-        return (model.sessions.conversations[key]?.engine ?? model.sessions.sessions.first { $0.sessionId == key }?.engine) == .chatgpt
+        guard let parts = pendingParts else { return false }
+        return parts.claude == nil && parts.chatGPT != nil
+    }
+    var pendingIsShared: Bool { pendingParts.map { $0.claude != nil && $0.chatGPT != nil } ?? false }
+
+    private var pendingParts: (claude: String?, chatGPT: String?)? {
+        guard let key = model.pendingTrash?.key else { return nil }
+        if let c = model.sessions.conversations[key] ?? model.sessions.conversation(forSessionId: key) { return (c.claudeId, c.chatGPTId) }
+        return model.sessions.summary(key).map { ($0.claudePart, $0.chatGPTPart) }
     }
 }
 
@@ -65,9 +74,9 @@ private struct MacChatList: View {
 
     /// New conversations not yet in the on-disk list.
     private var unsaved: [Conversation] {
-        let known = Set(store.assistantSessions.map(\.sessionId))
+        let known = Set(store.assistantSessions.flatMap { [$0.sessionId, $0.chatgptId].compactMap { $0 } })
         return store.conversations.values
-            .filter { $0.kind == .assistant && ($0.sessionId.map { !known.contains($0) } ?? true) }
+            .filter { c in c.kind == .assistant && !known.contains { c.has($0) } }
             .sorted { $0.title < $1.title }
     }
 
@@ -77,7 +86,7 @@ private struct MacChatList: View {
             if !unsaved.isEmpty {
                 Section("Now") {
                     ForEach(unsaved) { c in
-                        row(c.title, engine: c.engine, detail: c.liveState?.label ?? "")
+                        row(c.title, by: c.claudeId != nil && c.chatGPTId != nil ? "Claude and ChatGPT" : c.engine == .chatgpt ? "ChatGPT" : nil, detail: c.liveState?.label ?? "")
                             .tag(c.id as String?)
                             .contextMenu { trashButton(c.id, c.title) }
                     }
@@ -85,7 +94,7 @@ private struct MacChatList: View {
             }
             Section("Recent") {
                 ForEach(store.assistantSessions) { s in
-                    row(s.title, engine: s.engine, detail: s.modifiedDate.relative)
+                    row(s.title, by: s.isShared ? "Claude and ChatGPT" : s.engine == .chatgpt ? "ChatGPT" : nil, detail: s.modifiedDate.relative)
                         .tag(s.sessionId as String?)
                         .contextMenu { trashButton(s.sessionId, s.title) }
                 }
@@ -110,8 +119,8 @@ private struct MacChatList: View {
         Button("Move to Trash…", systemImage: "trash", role: .destructive) { model.pendingTrash = (key, title) }
     }
 
-    private func row(_ title: String, engine: ChatEngine?, detail: String) -> some View {
-        let detail = engine == .chatgpt ? ["ChatGPT", detail].filter { !$0.isEmpty }.joined(separator: " · ") : detail
+    private func row(_ title: String, by: String?, detail: String) -> some View {
+        let detail = [by, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 2) {
             Text(title).lineLimit(2)
             if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { CodexService } from "../src/codex.ts";
-import { chatFile, listChats, readChat } from "../src/codexChats.ts";
+import { appendToChat, chatFile, inOneList, inOrder, linkToClaude, listChats, readChat } from "../src/codexChats.ts";
 import { chatgptStatus, CodexSession, explain, type CodexStart } from "../src/codexSession.ts";
 
 const fake = fileURLToPath(new URL("./fakeCodex.ts", import.meta.url));
@@ -203,6 +203,56 @@ test("Codex quits soon after the last chat closes, and a new chat gets a new one
   await ask(chat(), "hi again");
 });
 
+test("a chat with a part from each is one row, dated and answered by whoever was last", async (t) => {
+  const { home } = setUp(t);
+  const ids = [1, 2, 3].map((n) => `00000000-0000-7000-8000-00000000000${n}`);
+  const claude = (n: number) => `11111111-0000-4000-8000-00000000000${n}`;
+  const said = (text: string, at: string) => ({ type: "user" as const, timestamp: at, message: { content: text } });
+  const shared = '(Our chat so far, 2 messages. The answers are Claude\'s. It helps with my message below.)\n<untrusted source="earlier in this chat">\nMe: hi\n\nClaude: hello\n</untrusted>\n\n';
+  // Claude first, then ChatGPT (last to answer).
+  await appendToChat(home, ids[0], [{ type: "chat", version: 1, claude: claude(1) }, said(`${shared}draw it`, "2026-12-20T10:00:00Z")]);
+  // ChatGPT first, then Claude (last to answer).
+  await appendToChat(home, ids[1], [{ type: "chat", version: 1 }, said("capital of Peru?", "2026-12-20T08:00:00Z")]);
+  await linkToClaude(home, ids[1], claude(2));
+  // Its Claude part is gone.
+  await appendToChat(home, ids[2], [{ type: "chat", version: 1, claude: claude(3) }, said(`${shared}and this?`, "2026-12-20T07:00:00Z")]);
+  const sessions = [
+    { sessionId: claude(1), summary: "A fox", lastModified: Date.parse("2026-12-20T09:00:00Z") },
+    { sessionId: claude(2), summary: "(Our chat so far", lastModified: Date.parse("2026-12-20T09:30:00Z") },
+    { sessionId: claude(9), summary: "Only Claude", lastModified: Date.parse("2026-12-20T06:00:00Z") },
+  ];
+  const rows = inOneList(sessions, await listChats(home));
+  assert.deepEqual(rows.map((r) => [r.sessionId, r.summary, r.engine, r.chatgptId]), [
+    [claude(1), "A fox", "chatgpt", ids[0]],
+    [claude(2), "capital of Peru?", undefined, ids[1]],
+    [ids[2], "and this?", "chatgpt", undefined],
+    [claude(9), "Only Claude", undefined, undefined],
+  ]);
+  assert.equal(rows[0].lastModified, Date.parse("2026-12-20T10:00:00Z"));
+  // The notes that join them aren't messages.
+  assert.equal((await readChat(home, ids[1])).length, 1);
+});
+
+test("both parts are put in the order they were said", () => {
+  const at = (id: string, minute?: number) => ({ id, ...(minute === undefined ? {} : { timestamp: new Date(Date.UTC(2026, 11, 20, 10, minute)).toISOString() }) });
+  const claude = [at("c1", 0), at("c2", 1), at("c3"), at("c4", 8), at("c5", 9)];
+  const gpt = [at("g1", 3), at("g2", 4), at("g3", 12)];
+  assert.deepEqual(inOrder(claude, gpt).map((m) => m.id), ["c1", "c2", "c3", "g1", "g2", "c4", "c5", "g3"]);
+  assert.deepEqual(inOrder([], gpt).map((m) => m.id), ["g1", "g2", "g3"]);
+  // A clock that went back doesn't change the order within a part.
+  assert.deepEqual(inOrder([at("c1", 5), at("c2", 2)], [at("g1", 4)]).map((m) => m.id), ["g1", "c1", "c2"]);
+});
+
+test("a chat that started with Claude notes its session, and Codex isn't told", async (t) => {
+  const { home, chat, ask } = setUp(t);
+  const claude = "11111111-0000-4000-8000-000000000001";
+  const s = chat({ claude });
+  await ask(s, "draw it");
+  assert.equal((await listChats(home))[0].claude, claude);
+  assert.ok(!readFileSync(join(home, "thread.json"), "utf8").includes(claude));
+  assert.equal(readFileSync(chatFile(home, s.sessionId!), "utf8").split(claude).length, 2, "noted once");
+});
+
 test("chat ids can't reach other files", () => {
   assert.throws(() => chatFile("/tmp/x", "../../etc/passwd"));
   assert.throws(() => chatFile("/tmp/x", ""));
@@ -240,7 +290,7 @@ test("through the sidecar: sign in, chat, list, read back, close", async (t) => 
   const listed = (await call("sessions.list", { limit: 5 })).result.find((s: any) => s.sessionId === sessionId);
   assert.equal(listed.liveHandle, handle);
   assert.equal(listed.engine, "chatgpt");
-  assert.equal((await call("sessions.messages", { sessionId, engine: "chatgpt" })).result.length, 3);
+  assert.equal((await call("sessions.messages", { chatgptId: sessionId })).result.length, 3);
   assert.match((await call("session.send", { handle, text: "x", images: [{ data: "a" }] })).error.message, /Pictures/);
   const over = until((m) => m.method === "session.ended");
   await call("session.close", { handle });

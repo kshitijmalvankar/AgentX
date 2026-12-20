@@ -34,7 +34,7 @@ public enum TranscriptKind: Sendable, Equatable {
 public struct TranscriptItem: Identifiable, Sendable, Equatable {
     public let id: String
     public var kind: TranscriptKind
-    /// Who it came from, when it isn't Claude.
+    /// Who it came from or went to, when it isn't Claude.
     public var engine: ChatEngine?
     /// Your own message.
     var isYours: Bool { if case .user = kind { true } else { false } }
@@ -92,8 +92,18 @@ public struct TranscriptBuilder: Sendable {
     }
 
     /// Add text the user just typed (shown immediately, before Claude echoes anything).
-    public mutating func addLocalUserText(_ text: String) {
-        items.append(TranscriptItem(id: UUID().uuidString, kind: .user(ScreenContext.displayText(text))))
+    @discardableResult
+    public mutating func addLocalUserText(_ text: String, to engine: ChatEngine? = nil) -> String {
+        let id = UUID().uuidString
+        items.append(TranscriptItem(id: id, kind: .user(ScreenContext.displayText(text)), engine: engine))
+        return id
+    }
+
+    /// Take back a message that wasn't sent.
+    mutating func remove(_ id: String) {
+        guard let index = items.lastIndex(where: { $0.id == id }) else { return }
+        items.remove(at: index)
+        for (tool, i) in toolIndex where i > index { toolIndex[tool] = i - 1 }
     }
 
     public mutating func addNotice(_ text: String, isError: Bool) {

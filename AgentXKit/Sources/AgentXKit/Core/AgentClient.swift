@@ -31,7 +31,7 @@ public final class AgentClient {
         case failed(String)
     }
 
-    public private(set) var status: Status = .stopped
+    public internal(set) var status: Status = .stopped
     public private(set) var sdkVersion: String?
     public private(set) var paths: ToolPaths?
     /// Whether the Node.js that runs the engine can be trusted, and why.
