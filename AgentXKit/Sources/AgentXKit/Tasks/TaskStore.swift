@@ -13,7 +13,7 @@ public final class TaskStore {
     public private(set) var storageError: String?
 
     @ObservationIgnored private let file: URL
-    /// Called after every save (widgets, menu bar, phone).
+    /// Called after every save (widgets, menu bar).
     @ObservationIgnored var onChange: (() -> Void)?
 
     public init(directory: URL = AppChannel.current.dataDirectory) {

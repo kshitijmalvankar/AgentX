@@ -205,14 +205,7 @@ struct TaskRunnerTests {
         #expect(h.sent.last == TaskRunner.keepGoing)
     }
 
-    @Test func thePhoneAndTranscriptShowTheTask() async throws {
-        let h = Harness()
-        defer { h.cleanUp() }
-        let c = try #require(await h.runner.start(kind: .coding, cwd: "/tmp/g", goal: "Bump the version", limits: .init()))
-        h.runner.observe(c, todo([("Edit the plist", "completed"), ("Tag the release", "in_progress")]))
-        let rows = RemoteSnapshotBuilder.conversations(h.sessions, tasks: h.store)
-        #expect(rows.first { $0.id == c.id }?.state == "Task · 1 of 2 · Tag the release…")
-
+    @Test func theTranscriptShowsTheFinishedTask() {
         let line = ToolPresentation.activity(name: "mcp__agentx__task_finished",
                                              input: ["summary": "Bumped to 2.1\nTagged v2.1", "outcome": "done"], cwd: nil)
         #expect(line.title == "Finished the task")

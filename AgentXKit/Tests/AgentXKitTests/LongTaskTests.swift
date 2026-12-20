@@ -248,10 +248,11 @@ struct TaskStoreTests {
 
     @Test func labels() {
         var t = LongTask(conversationID: "c", kind: .coding, cwd: "/tmp", title: "CLI", goal: "Add a CLI")
-        #expect(t.compactLine == "Task · Working")
+        #expect(t.statusLine == "Working")
         t.progress = TaskProgress(items: [.init(id: "1", title: "Tests", activeForm: "Running tests", state: .inProgress),
                                           .init(id: "2", title: "Docs", activeForm: nil, state: .completed)])
-        #expect(t.compactLine == "Task · 1 of 2 · Running tests")
+        #expect(t.progress.countLabel == "1 of 2")
+        #expect(t.statusLine == "Running tests")
         t.workSeconds = 80 * 60
         #expect(t.workTimeLabel == "1 h 20 min")
         #expect(LongTask.Limits.describe(minutes: nil) == "No time limit")

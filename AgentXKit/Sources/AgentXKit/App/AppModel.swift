@@ -84,8 +84,6 @@ public final class AppModel {
     public let activity: ActivityLog
     /// Today's events and reminders (the dashboard's Today card).
     public let today = TodayAgenda()
-    /// The encrypted link to the AgentX iPhone app (Settings → iPhone).
-    public let phone: PhoneLink
     /// What AgentX remembers about you (Settings → Memory).
     public let memory = MemoryStore.shared
     /// Anthropic's signature on the Claude Code engine binary (nil while checking).
@@ -155,11 +153,9 @@ public final class AppModel {
         Task { @MainActor in NSApp.terminate(nil) }
     }
 
-    /// Tests pass their own activity log, phone link and automations (temporary files, no Keychain).
-    init(activity: ActivityLog = ActivityLog(), phone: PhoneLink = PhoneLink(), automations: AutomationCenter = AutomationCenter(),
-         tasks: TaskStore = TaskStore()) {
+    /// Tests pass their own activity log and automations (temporary files, no Keychain).
+    init(activity: ActivityLog = ActivityLog(), automations: AutomationCenter = AutomationCenter(), tasks: TaskStore = TaskStore()) {
         self.activity = activity
-        self.phone = phone
         self.automations = automations
         self.tasks = tasks
         sessions = SessionStore(client: client)
@@ -285,7 +281,6 @@ public final class AppModel {
         triggers.update()
         // Long tasks that were working, waiting, or paused by quitting carry on.
         Task { await taskRunner.resumeAll() }
-        phone.attach(self)
         let writer = WidgetSnapshotWriter(model: self)
         widgetWriter = writer
         writer.start()

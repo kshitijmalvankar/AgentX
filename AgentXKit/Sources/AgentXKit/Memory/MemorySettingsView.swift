@@ -23,7 +23,7 @@ struct MemorySettingsView: View {
                 Button("Add…", systemImage: "plus") { adding = true }
                     .secondaryButton()
             }
-            Text("Things you tell the assistant to remember (or it notices are lasting) become notes here, one Markdown file each. Mac conversations, automations and messages from your iPhone use them. Claude won't save passwords, keys or card numbers, and asks first in a conversation that has read web pages or email.")
+            Text("Things you tell the assistant to remember (or it notices are lasting) become notes here, one Markdown file each. Mac conversations and automations use them. Claude won't save passwords, keys or card numbers, and asks first in a conversation that has read web pages or email.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

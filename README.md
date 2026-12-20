@@ -72,9 +72,6 @@ AgentX.app (SwiftUI)  ── JSON lines over stdin/stdout ──  agent-core (No
 | `AgentXKit/Sources/AgentXKit/Security` | Path guard, activity log, kill switch, link tokens, signature checks, Settings → Security |
 | `agent-core/src` | Sidecar: `sessions.ts` (query / resume / approvals), `policy.ts` (security policy), `codex.ts` and `codexSession.ts` (ChatGPT), `rpc.ts` (wire format) |
 | `Config/` | `Base`, `Dev` and `Stable` build settings; your git-ignored `Local.xcconfig` for signing |
-| `RemoteKit/` | The encrypted Mac ↔ iPhone link: handshake, pairing code, messages (shared by both apps) |
-| `AgentXKit/Sources/AgentXKit/Phone` | The Mac side of the iPhone link and Settings → iPhone |
-| `Phone/` | The iPhone app |
 | `App/` | Thin Xcode app target, Info.plist, entitlements |
 | `Widgets/` | WidgetKit extension (Claude, Mac Vitals, GitHub Activity) |
 | `AgentXKit/Sources/AgentXShared` | The widget snapshot format, shared by the app and the widgets |
@@ -156,7 +153,7 @@ In the launcher, type a question, or `/code <project> <task>` to start a coding 
 
 ### Memory
 
-Tell the assistant "remember that I prefer short replies" (or it notices something lasting) and it saves a note: one Markdown file per memory in `~/Library/Application Support/AgentX/Memory/`, plus a `MEMORY.md` index. Mac conversations, automations and messages from your iPhone get the notes in their instructions; coding sessions keep Claude Code's own CLAUDE.md memory.
+Tell the assistant "remember that I prefer short replies" (or it notices something lasting) and it saves a note: one Markdown file per memory in `~/Library/Application Support/AgentX/Memory/`, plus a `MEMORY.md` index. Mac conversations and automations get the notes in their instructions; coding sessions keep Claude Code's own CLAUDE.md memory.
 
 - **Settings → Memory**: search, read, edit, add and delete memories. New ones Claude saved are marked **New** until you've looked. **Use memory** off means Claude neither sees nor saves them.
 - Edit the files yourself if you like; AgentX picks up the changes. Deleting moves a file to `Memory/.trash`.
@@ -209,23 +206,6 @@ When you press ⌥Space, AgentX looks at the app you were using: its window or d
   - **Ask AgentX About These Files** works in Finder.
 - **Control Center** (Edit Controls → AgentX): **Ask AgentX**, **Run Automation** (you pick which), **Approvals** (how many are waiting) and **Stop Everything**. They can go in the menu bar too.
 - **Links:** `agentx://launcher?q=…` opens the launcher over the app you're in, with the text typed in (never sent). Links that do something (`agentx://run/<id>`, `agentx://stop`) need AgentX's secret token, which only its own widgets and controls have.
-
-### iPhone companion
-
-The AgentX iPhone app watches and controls your Mac:
-
-- **Mac:** vitals, plan usage, what's running, today's events and reminders (tap the circle or swipe to tick one off; tap for details), automations, and **Stop Everything**.
-- **Approvals:** what's waiting for your OK, with the full details. Allow and Deny need Face ID.
-- **Chats:** your Mac conversations (and running coding sessions, view-only). Message Claude on your Mac and watch the reply stream in.
-- **Activity:** the Mac's activity log.
-
-To set it up:
-
-1. Set your team in `Config/Local.xcconfig` (see the Signing note above).
-2. Connect your iPhone by cable once, turn on **Developer Mode** (Settings → Privacy & Security), and run `scripts/run-phone.sh`. The first time, trust your developer certificate on the iPhone (Settings → General → VPN & Device Management).
-3. On the Mac: **Settings → iPhone → Pair an iPhone**. On the iPhone: **Scan Pairing Code**. Then click **Allow** on the Mac.
-
-The phone finds the Mac on your Wi-Fi. Away from home, use Tailscale on both; the pairing code includes the Mac's Tailscale address. With a free Apple account, iOS stops the app after 7 days (run `scripts/run-phone.sh` again), and there are no push notifications: approvals show up when you open the app. [SECURITY.md](SECURITY.md) (row 11) covers how the link is protected.
 
 ### Plan usage and widgets
 
@@ -294,8 +274,8 @@ To start one:
 
 While it works:
 - Claude doesn't stop to report back. When a turn ends before the job is done, AgentX tells it to keep going. When it's finished (or blocked), Claude says so with a summary and you get a notification.
-- It asks you only when it can't go on. Questions and approvals wait for you with no timeout, in the conversation, the menu bar and on your phone.
-- A banner at the top of the conversation shows the goal, progress from Claude's to-do list ("4 of 9"), working time, and Pause, Resume and Stop. The dashboard, the menu bar and the phone list tasks too.
+- It asks you only when it can't go on. Questions and approvals wait for you with no timeout, in the conversation and the menu bar.
+- A banner at the top of the conversation shows the goal, progress from Claude's to-do list ("4 of 9"), working time, and Pause, Resume and Stop. The dashboard and the menu bar list tasks too.
 - The Mac doesn't go to sleep on its own while a task works (the display can, and closing the lid still sleeps it).
 
 Limits:
@@ -373,11 +353,11 @@ scripts/eval.sh chats              # how well Chats picks Claude or ChatGPT (abo
 - [x] M5: plan-usage meter, desktop widgets
 - [x] M6: installable app next to AgentX Dev, security policy (untrusted content, protected files, kill switch, activity log)
 - [x] One Chats section: Mac conversations and claude.ai side by side, with hand-off both ways
-- [x] iPhone companion: monitor, approve with Face ID, Stop Everything, message Claude on your Mac (encrypted link, QR pairing)
 - [x] M7: memory (Settings → Memory) and context (what's on screen, selection, browser tab, Look at Window)
 - [x] M8: Siri, Shortcuts, Spotlight, right-click Services, voice, Control Center
 - [x] M9: proactive triggers (files, calendar, apps, wake and unlock, power and battery, mail, GitHub)
 - [x] M10: long tasks that keep going until they're done, with check-ins, plan-limit waits and resume after quitting
 - [ ] M11: operating other apps through Accessibility
+- [ ] iPhone app: a fresh build, later. The first one was removed in December 2026; commit `9fa7acb` is the last with it
 - [x] M12: Library search by meaning as well as by words, measured with an eval
 - [x] M13: Claude and ChatGPT in one chat: AgentX picks, and you can switch midway

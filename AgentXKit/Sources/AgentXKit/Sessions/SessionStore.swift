@@ -672,7 +672,7 @@ public final class SessionStore {
     public func answer(_ approval: ApprovalRequest, _ answer: ApprovalAnswer) {
         guard approvals.contains(where: { $0.id == approval.id }) else { return }
         // A question needs its answers (the session's question card): a bare Allow from a
-        // notification, the menu bar or the phone would send Claude an empty answer.
+        // notification or the menu bar would send Claude an empty answer.
         if approval.isQuestion {
             switch answer {
             case .allow, .allowAlways: return

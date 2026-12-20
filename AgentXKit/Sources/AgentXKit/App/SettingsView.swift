@@ -9,7 +9,6 @@ struct SettingsView: View {
             Tab("Assistant", systemImage: "sparkles") { AssistantSettings() }
             Tab("Memory", systemImage: "brain") { MemorySettingsView() }
             Tab("Library", systemImage: "books.vertical") { LibrarySettingsView() }
-            Tab("iPhone", systemImage: "iphone") { PhoneSettingsView() }
             Tab("Security", systemImage: "lock.shield") { SecuritySettingsView() }
             Tab("Activity", systemImage: "list.bullet.rectangle") { ActivitySettingsView() }
             Tab("Diagnostics", systemImage: "stethoscope") { DiagnosticsSettings() }

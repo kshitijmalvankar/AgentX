@@ -100,7 +100,7 @@ public struct LongTask: Codable, Identifiable, Sendable, Equatable {
 
     public var isWorking: Bool { status == .working }
 
-    /// One line for the banner, menu bar and phone ("Running tests", "Needs you: …").
+    /// One line for the banner and menu bar ("Running tests", "Needs you: …").
     public var statusLine: String {
         switch status {
         case .working:
@@ -116,14 +116,6 @@ public struct LongTask: Codable, Identifiable, Sendable, Equatable {
         case .stopped(let reason):
             return "Stopped: \(reason)"
         }
-    }
-
-    /// "Task · 4 of 9 · Running tests", for places with one short line (the phone).
-    public var compactLine: String {
-        var parts = ["Task"]
-        if let count = progress.countLabel { parts.append(count) }
-        parts.append(statusLine)
-        return parts.joined(separator: " · ")
     }
 
     /// "Create a small Python command-line…": at most `limit` characters, cut at a word.
