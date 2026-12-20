@@ -318,7 +318,9 @@ struct TriggerCheckTests {
         engine.center = center
 
         for n in 0..<3 { engine.received(.fileAdded(folder: "/tmp/in", path: "/tmp/in/f\(n).txt")) }
-        try await Task.sleep(for: .milliseconds(400))
+        // As long as it takes (a busy Mac needs more), then a moment to see that nothing else comes.
+        for _ in 0..<500 where check.asked < 3 || !center.runs.contains(where: { $0.status == .failed }) { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))
         #expect(check.asked == 3)
         let runs = center.runs.filter { $0.automationName == "Sorter" }
         #expect(runs.count == 2, "two turned down (one entry) and one that went ahead")
