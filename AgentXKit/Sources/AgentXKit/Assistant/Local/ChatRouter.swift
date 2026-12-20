@@ -46,6 +46,8 @@ enum ChatRouter {
             case personal, makesPictures, careful, everyday
             /// Everyday, and Claude's limit is running low.
             case savesClaude
+            /// You usually go for this one when it's about this.
+            case learned(ChatWork.Subject)
             case claudeIsOut
             /// A picture, but ChatGPT isn't connected (Claude can't make one).
             case pictureNeedsChatGPT
@@ -68,6 +70,7 @@ enum ChatRouter {
             case .makesPictures: "makes pictures"
             case .careful: "best for careful work"
             case .savesClaude: "saves Claude's limit"
+            case .learned(let subject): "your usual pick for \(subject.name)"
             case .claudeIsOut: "Claude's limit is used up"
             case .pictureNeedsChatGPT: "can't make pictures. Connect ChatGPT in Settings → Account"
             case .personalWaits: "its limit is used up, and this looks personal"
@@ -76,8 +79,9 @@ enum ChatRouter {
         }
     }
 
-    /// The rules, in order. `topic` nil: not worked out (yet).
-    static func choose(_ topic: Topic?, in situation: Situation) -> Choice {
+    /// The rules, in order. `topic` nil: not worked out (yet). `learned`: who you'd rather ask about this
+    /// subject. It only counts for general questions: what's personal stays with Claude whatever you picked before.
+    static func choose(_ topic: Topic?, learned: (engine: ChatEngine, subject: ChatWork.Subject)? = nil, in situation: Situation) -> Choice {
         guard situation.isOn else { return Choice(engine: .claude, reason: .unsure) }
         guard situation.chatGPTReady else {
             return Choice(engine: .claude, reason: topic == .picture ? .pictureNeedsChatGPT : .unsure)
@@ -88,6 +92,7 @@ enum ChatRouter {
         case .picture: return Choice(engine: .chatgpt, reason: .makesPictures)
         case .careful, .everyday:
             if situation.claudeIsOut { return Choice(engine: .chatgpt, reason: .claudeIsOut) }
+            if let learned { return Choice(engine: learned.engine, reason: .learned(learned.subject)) }
             if topic == .careful { return Choice(engine: .claude, reason: .careful) }
             if situation.everydayLimit <= 0 { return Choice(engine: .chatgpt, reason: .everyday) }
             if let used = situation.claudeUsed, used >= situation.everydayLimit { return Choice(engine: .chatgpt, reason: .savesClaude) }

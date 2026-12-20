@@ -16,9 +16,10 @@ struct ChatChooserTests {
         init(_ topic: ChatRouter.Topic?) { self.topic = topic }
 
         var work: ChatWork.Amount?
-        @MainActor func sort(_ text: String) async -> SortedQuestion {
+        var subject: ChatWork.Subject?
+        @MainActor func sort(_ text: String, withSubject: Bool) async -> SortedQuestion {
             asked.append(text)
-            let question = SortedQuestion(topic: topic, work: work)
+            let question = SortedQuestion(topic: topic, work: work, subject: withSubject ? subject : nil)
             guard let takes else { return question }
             do { try await Task.sleep(for: takes) } catch { return .init() }
             return question
@@ -90,11 +91,11 @@ struct ChatChooserTests {
 
     @Test func yourPickHolds() async {
         let c = chooser(Sorter(nil))
-        c.pick = .chatgpt
+        c.pick(.chatgpt)
         c.textChanged("what's on my calendar", in: ready)
         #expect(c.plan(in: ready).choice == .init(engine: .chatgpt, reason: .yours))
         #expect(await c.plan(for: "what's on my calendar", in: ready).engine == .chatgpt)
-        c.pick = nil
+        c.pick(nil)
         #expect(c.plan(in: ready).choice.reason == .personal)
     }
 

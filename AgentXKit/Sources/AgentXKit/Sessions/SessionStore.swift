@@ -465,6 +465,7 @@ public final class SessionStore {
                              cwd: AssistantWorkspace.path, title: String(title.prefix(80)))
         c.taint = taint
         c.plan = plan
+        c.hasTaughtPick = plan.map { $0.engine != $0.suggested } ?? false
         c.model = setup.model
         c.effort = setup.effort
         c.historyLoaded = true

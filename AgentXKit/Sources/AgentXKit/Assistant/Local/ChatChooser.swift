@@ -3,7 +3,7 @@ import Observation
 
 /// Settings → Assistant → Claude or ChatGPT.
 enum ChatChoiceSettings {
-    static let onKey = "chatChooses", everydayKey = "chatEveryday", limitKey = "chatEverydayLimit", fallbackKey = "chatFallsBack", modelKey = "chatMatchesModel"
+    static let onKey = "chatChooses", everydayKey = "chatEveryday", limitKey = "chatEverydayLimit", fallbackKey = "chatFallsBack", modelKey = "chatMatchesModel", learnKey = "chatLearns"
     static let defaultLimit = 0.8
 
     /// Who gets everyday questions. ChatGPT also steps in when Claude's limit is used up, whatever this says.
@@ -26,6 +26,9 @@ enum ChatChoiceSettings {
 
     /// A smaller model for quick questions, more thinking for hard ones.
     static func matchesModel(_ defaults: UserDefaults = .standard) -> Bool { defaults.object(forKey: modelKey) as? Bool ?? true }
+
+    /// AgentX remembers which of its choices you change.
+    static func learns(_ defaults: UserDefaults = .standard) -> Bool { defaults.object(forKey: learnKey) as? Bool ?? true }
 
     static func everydayLimit(_ defaults: UserDefaults = .standard) -> Double {
         switch defaults.string(forKey: everydayKey).flatMap(Everyday.init) ?? .claudeFirst {
@@ -58,15 +61,26 @@ struct ChatPlan: Equatable, Sendable {
     var level: ChatLevel
     var engine: ChatEngine { choice.engine }
 
-    init(_ question: SortedQuestion, pick: ChatEngine? = nil, in situation: ChatRouter.Situation) {
+    /// Who it would have been without your pick.
+    var suggested: ChatEngine
+
+    @MainActor
+    init(_ question: SortedQuestion, pick: ChatEngine? = nil, habits: ChatHabits? = nil, in situation: ChatRouter.Situation) {
         self.question = question
-        choice = pick.map { .init(engine: $0, reason: .yours) } ?? ChatRouter.choose(question.topic, in: situation)
-        level = situation.isOn && situation.matchesModel ? .matching(question) : .usual
+        let learned = habits?.engine(for: question.subject).flatMap { engine in question.subject.map { (engine, $0) } }
+        let own = ChatRouter.choose(question.topic, learned: learned, in: situation)
+        suggested = own.engine
+        choice = pick.map { .init(engine: $0, reason: .yours) } ?? own
+        level = situation.isOn && situation.matchesModel ? .matching(question, shift: habits?.shift(for: question.subject) ?? 0) : .usual
     }
 
     /// The few words next to the switch: "Saves Claude's limit", "Quick question: Haiku 5.5".
     func why(_ setup: ChatLevel.Setup) -> String? {
-        let model = setup.label.map { label in choice.why == nil ? "\(level == .light ? "quick" : "hard") question: \(label)" : label }
+        let model = setup.label.map { label in
+            // After learning, the level isn't only about how hard the question is.
+            let reason = question.work == .quick && level == .light ? "quick question: " : question.work == .hard && level == .strong ? "hard question: " : ""
+            return choice.why == nil ? reason + label : label
+        }
         let parts = [choice.why, model].compactMap { $0 }
         guard let first = parts.first else { return nil }
         return ([first.prefix(1).uppercased() + first.dropFirst()] + parts.dropFirst()).joined(separator: " · ")
@@ -78,7 +92,11 @@ struct ChatPlan: Equatable, Sendable {
 @Observable
 final class ChatChooser {
     /// What you picked yourself. It holds until the message is sent.
-    var pick: ChatEngine?
+    private(set) var pick: ChatEngine?
+    /// The pick was a click on the switch, so it says something about what you like.
+    private(set) var isYourClick = false
+    /// What you changed before. Its subjects are only looked up once there's something in it.
+    @ObservationIgnored var habits: ChatHabits?
     /// What's known about the question so far.
     private(set) var question = SortedQuestion()
 
@@ -91,19 +109,25 @@ final class ChatChooser {
     @ObservationIgnored private let pause: Duration
     @ObservationIgnored private let patience: Duration
     @ObservationIgnored private let warmUp: @MainActor () -> Void
-    @ObservationIgnored private let sort: @MainActor (String) async -> SortedQuestion
+    @ObservationIgnored private let sort: @MainActor (String, _ withSubject: Bool) async -> SortedQuestion
 
     /// `patience`: how long a message waits for Apple's model. After that it's not sure, so it's Claude's.
     init(pause: Duration = .milliseconds(300), patience: Duration = .seconds(6),
          warmUp: @escaping @MainActor () -> Void = { ChatRouter.warmUp() },
-         sort: @escaping @MainActor (String) async -> SortedQuestion = { await SortedQuestion.sort($0, withSubject: false) }) {
+         sort: @escaping @MainActor (String, _ withSubject: Bool) async -> SortedQuestion = { await SortedQuestion.sort($0, withSubject: $1) }) {
         self.pause = pause
         self.patience = patience
         self.warmUp = warmUp
         self.sort = sort
     }
 
-    func plan(in situation: ChatRouter.Situation) -> ChatPlan { ChatPlan(question, pick: pick, in: situation) }
+    func plan(in situation: ChatRouter.Situation) -> ChatPlan { ChatPlan(question, pick: pick, habits: habits, in: situation) }
+
+    /// nil: let AgentX choose again.
+    func pick(_ engine: ChatEngine?, byClick: Bool = true) {
+        pick = engine
+        isYourClick = engine != nil && byClick
+    }
 
     /// Clear words settle it at once. Otherwise Apple's model looks when you pause, and until
     /// then the last choice stays on screen, so it doesn't flicker as you type.
@@ -136,7 +160,7 @@ final class ChatChooser {
     func plan(for text: String, in situation: ChatRouter.Situation) async -> ChatPlan {
         let text = Self.clean(text), pick = pick
         let question = sortedText == text ? question : needsSorting(in: situation) ? await sorted(text) : .init()
-        return ChatPlan(question, pick: pick, in: situation)
+        return ChatPlan(question, pick: pick, habits: habits, in: situation)
     }
 
     /// With ChatGPT out of the picture and one model for everything, there's nothing to choose.
@@ -147,7 +171,7 @@ final class ChatChooser {
     /// Looks once, however many ask.
     private func sorted(_ text: String) async -> SortedQuestion {
         if let look, look.text == text { return await look.task.value }
-        let task = Task { await sort(text) }
+        let task = Task { await sort(text, habits?.hasLearned == true) }
         look = (text, task)
         let limit = Task {
             try? await Task.sleep(for: patience)

@@ -73,10 +73,15 @@ struct ConversationView: View {
 
     private func send(_ text: String) {
         // Exactly what the card shows.
-        let shared = share ? unseen?.asking(text) : nil
+        let shared = share ? unseen?.asking(text) : nil, to = next
+        // Asking Claude about your Mac isn't a matter of taste: ChatGPT can't.
+        let isTaste = conversation.isYourSwitch && !conversation.hasTaughtPick && !(to == .claude && ChatRouter.needsMac(text))
         Task {
-            let sent = await store.send(text, in: conversation, to: next, sharing: shared)
+            let sent = await store.send(text, in: conversation, to: to, sharing: shared)
             if !sent, draft.isEmpty { draft = text }
+            guard sent, isTaste else { return }
+            conversation.hasTaughtPick = true
+            await model.learnPick(to, for: text)
         }
     }
 
@@ -593,11 +598,11 @@ struct SessionControls: View {
     var body: some View {
         HStack(spacing: 14) {
             Menu {
-                Button { Task { await store.setModel(nil, for: conversation) } } label: {
+                Button { Task { await model.change(conversation, model: nil, effort: conversation.effort) } } label: {
                     checked(conversation.model == nil, "Default")
                 }
                 ForEach(models) { m in
-                    Button { Task { await store.setModel(m.value, for: conversation) } } label: {
+                    Button { Task { await model.change(conversation, model: m.value, effort: conversation.effort) } } label: {
                         checked(conversation.model == m.value, m.displayName)
                     }
                 }
@@ -621,11 +626,11 @@ struct SessionControls: View {
             }
 
             Menu {
-                Button { Task { await store.setEffort(nil, ultracode: conversation.ultracode, for: conversation) } } label: {
+                Button { Task { await model.change(conversation, model: conversation.model, effort: nil) } } label: {
                     checked(conversation.effort == nil, "Default")
                 }
                 ForEach(EffortOption.levels(for: currentModel)) { level in
-                    Button { Task { await store.setEffort(level, ultracode: conversation.ultracode, for: conversation) } } label: {
+                    Button { Task { await model.change(conversation, model: conversation.model, effort: level) } } label: {
                         checked(conversation.effort == level, level.label)
                     }
                 }

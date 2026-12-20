@@ -80,6 +80,8 @@ public final class AppModel {
     public let usage: UsageStore
     /// Your ChatGPT account, for ChatGPT chats next to Claude's.
     public let chatGPT: ChatGPTStore
+    /// What AgentX learned from the choices you changed (Settings → Assistant).
+    let chatHabits: ChatHabits
     /// What Claude and AgentX did that changed something, and every security decision.
     public let activity: ActivityLog
     /// Today's events and reminders (the dashboard's Today card).
@@ -155,7 +157,8 @@ public final class AppModel {
 
     /// Tests pass their own activity log and automations (temporary files, no Keychain).
     init(activity: ActivityLog = ActivityLog(), automations: AutomationCenter = AutomationCenter(), tasks: TaskStore = TaskStore(),
-         defaults: UserDefaults = .standard) {
+         habits: ChatHabits = ChatHabits(), defaults: UserDefaults = .standard) {
+        chatHabits = habits
         self.activity = activity
         self.automations = automations
         self.tasks = tasks
@@ -399,6 +402,39 @@ public final class AppModel {
     /// What a question is about, worked out on this Mac.
     @ObservationIgnored var topicOf: @MainActor (String) async -> ChatRouter.Topic? = { await ChatRouter.topic(of: $0) }
     @ObservationIgnored var amountOf: @MainActor (String) async -> ChatWork.Amount? = { await ChatWork.amount(of: $0) }
+    @ObservationIgnored var subjectOf: @MainActor (String) async -> ChatWork.Subject? = { await ChatWork.subject(of: $0) }
+
+    // MARK: Learning from what you change
+
+    /// You asked the other one than AgentX chose or than was answering. `text` is what you asked.
+    func learnPick(_ engine: ChatEngine, for text: String, plan: ChatPlan? = nil) async {
+        // Only when it was a matter of taste: both could answer, and neither limit was used up.
+        guard ChatChoiceSettings.learns(), chatGPT.isReady, !chatSituation.claudeIsOut else { return }
+        var topic = plan?.question.topic
+        if topic == nil { topic = await topicOf(text) }
+        guard topic == .everyday || topic == .careful else { return }
+        var subject = plan?.question.subject
+        if subject == nil { subject = await subjectOf(text) }
+        if let subject { chatHabits.picked(engine, for: subject) }
+    }
+
+    /// Change a chat's model or effort, and learn from it once per chat: the model AgentX chose was too small or too big.
+    func change(_ c: Conversation, model: String?, effort: EffortOption?) async {
+        let plan = c.plan, before = strength(c.model, c.effort), after = strength(model, effort)
+        if model != c.model { await sessions.setModel(model, for: c) }
+        if effort != c.effort { await sessions.setEffort(effort, ultracode: c.ultracode, for: c) }
+        c.plan = nil   // from here on it's yours: AgentX doesn't change it, or count it again
+        guard let plan, plan.question.isGeneral, c.engine == .claude, before != after else { return }
+        var subject = plan.question.subject
+        if subject == nil { subject = await subjectOf(c.firstQuestion ?? c.title) }
+        if let subject { chatHabits.wanted(stronger: before < after, for: subject) }
+    }
+
+    /// The model counts first, then the effort.
+    private func strength(_ model: String?, _ effort: EffortOption?) -> Int {
+        let info = models.model(model ?? "default"), rank = info?.rank ?? ModelInfo.rank(model ?? "")
+        return rank * 10 + (effort.flatMap(EffortOption.allCases.firstIndex) ?? 1)   // medium is the default
+    }
 
     /// Claude's limit ran out on this message: ChatGPT answers it instead, if it's nothing personal and
     /// nothing else of the chat has to go along. Otherwise the chat offers that, and you decide.

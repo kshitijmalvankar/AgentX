@@ -17,6 +17,7 @@ struct EngineSwitch: View {
             conversation.nextEngine ?? conversation.engine
         } set: { engine in
             conversation.nextEngine = engine == conversation.engine ? nil : engine
+            conversation.isYourSwitch = conversation.nextEngine != nil
         }) {
             Text(ChatEngine.claude.name).tag(ChatEngine.claude)
             Text(ChatEngine.chatgpt.name).tag(ChatEngine.chatgpt)
@@ -104,6 +105,7 @@ struct ChatSwitchCard: View {
                 // The question that got no answer is asked again, unless you've typed another.
                 if draft.isEmpty, let question = conversation.unanswered { draft = question }
                 conversation.nextEngine = suggestion.engine
+                conversation.isYourSwitch = false
             }
             .buttonStyle(.link)
             Spacer(minLength: 0)

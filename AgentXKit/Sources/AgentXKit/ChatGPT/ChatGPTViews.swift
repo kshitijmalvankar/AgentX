@@ -75,6 +75,7 @@ struct ChatChoiceSection: View {
     @AppStorage(ChatChoiceSettings.limitKey) private var limit = ChatChoiceSettings.defaultLimit
     @AppStorage(ChatChoiceSettings.fallbackKey) private var fallsBack = true
     @AppStorage(ChatChoiceSettings.modelKey) private var matchesModel = true
+    @AppStorage(ChatChoiceSettings.learnKey) private var learns = true
 
     var body: some View {
         Section {
@@ -103,6 +104,15 @@ struct ChatChoiceSection: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                Toggle(isOn: $learns) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Learn from what I change")
+                        Text("When you pick the other assistant or another model twice for the same subject, AgentX starts with that. It keeps a count for each subject on this Mac, not your questions.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if learns { learned }
             }
             Toggle(isOn: $fallsBack) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -121,6 +131,24 @@ struct ChatChoiceSection: View {
             Text("Anything about you or your Mac goes to Claude, and so does anything AgentX isn't sure about. Pictures go to ChatGPT. Code and careful work go to Claude, or to ChatGPT while Claude's limit is used up.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// "Cooking: ChatGPT", each with a way to forget it.
+    @ViewBuilder private var learned: some View {
+        let habits = model.chatHabits
+        if habits.learned.isEmpty {
+            Text("Nothing learned yet.").font(.callout).foregroundStyle(.secondary)
+        } else {
+            ForEach(habits.learned, id: \.subject) { subject, what in
+                LabeledContent(subject.name.prefix(1).uppercased() + subject.name.dropFirst()) {
+                    HStack(spacing: 10) {
+                        Text(what)
+                        Button("Forget") { habits.forget(subject) }.buttonStyle(.link)
+                    }
+                }
+            }
+            Button("Forget Everything It Learned") { habits.forgetAll() }
         }
     }
 }

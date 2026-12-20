@@ -191,7 +191,10 @@ private struct MacChatHome: View {
         }
         .padding(24)
         .navigationSubtitle(engine == .claude ? "Can act on your Mac" : "ChatGPT")
-        .onAppear(perform: takeHandoff)
+        .onAppear {
+            chooser.habits = model.chatHabits
+            takeHandoff()
+        }
         .task(id: model.chatGPT.setup) { await model.chatGPT.refreshIfNeeded() }
         .onChange(of: draft) { chooser.textChanged(draft, in: model.chatSituation) }
         .onChange(of: model.chatSituation) { chooser.textChanged(draft, in: model.chatSituation) }
@@ -201,8 +204,10 @@ private struct MacChatHome: View {
     private func ask(_ text: String) {
         isChoosing = true
         Task {
-            send(text, plan: await chooser.plan(for: text, in: model.chatSituation))
+            let byClick = chooser.isYourClick, plan = await chooser.plan(for: text, in: model.chatSituation)
+            send(text, plan: plan)
             isChoosing = false
+            if byClick, plan.engine != plan.suggested { await model.learnPick(plan.engine, for: text, plan: plan) }
         }
     }
 
@@ -218,7 +223,7 @@ private struct MacChatHome: View {
         guard let handoff = model.macHandoff else { return }
         draft = handoff.text
         carriedTaint = handoff.taint
-        chooser.pick = .claude   // "Continue on Mac" is for Claude's Mac tools
+        chooser.pick(.claude, byClick: false)   // "Continue on Mac" is for Claude's Mac tools
         model.macHandoff = nil
     }
 }
@@ -235,7 +240,7 @@ private struct EnginePicker: View {
     var body: some View {
         let plan = chooser.plan(in: model.chatSituation), choice = plan.choice
         HStack(spacing: 10) {
-            Picker("Who answers", selection: Binding { choice.engine } set: { chooser.pick = $0 }) {
+            Picker("Who answers", selection: Binding { choice.engine } set: { chooser.pick($0) }) {
                 Text(ChatEngine.claude.name).tag(ChatEngine.claude)
                 Text(ChatEngine.chatgpt.name).tag(ChatEngine.chatgpt)
             }
@@ -251,7 +256,7 @@ private struct EnginePicker: View {
                     Button("Connect ChatGPT in Settings → Account") { openSettings() }.buttonStyle(.link)
                 }
             } else if chooser.pick != nil, ChatChoiceSettings.isOn(), store.isReady {
-                Button("Let AgentX choose") { chooser.pick = nil }
+                Button("Let AgentX choose") { chooser.pick(nil) }
                     .buttonStyle(.link)
                     .help("Go back to AgentX picking for this chat. Settings → Assistant has the rules.")
             } else if !isEmpty, let why = why(plan) {

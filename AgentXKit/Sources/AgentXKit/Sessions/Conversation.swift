@@ -41,7 +41,9 @@ public final class Conversation: Identifiable {
     /// Who answers here: the one your last message went to.
     public private(set) var engine: ChatEngine
     /// Your pick for the next message, if it's the other one (nothing has gone to it yet).
-    public var nextEngine: ChatEngine?
+    public var nextEngine: ChatEngine? { didSet { if nextEngine == nil { isYourSwitch = false } } }
+    /// You clicked the switch for it, rather than taking up a suggestion.
+    @ObservationIgnored var isYourSwitch = false
     /// Claude's part of the chat: a Claude Code session. It stays the same one when you switch back and forth.
     public private(set) var claudeId: String?
     /// ChatGPT's part.
@@ -112,6 +114,8 @@ public final class Conversation: Identifiable {
     public var error: String?
     /// What AgentX made of the question that started this chat, until you change the model yourself.
     @ObservationIgnored var plan: ChatPlan?
+    /// You already went against AgentX's choice here: one chat is one hint about what you like.
+    @ObservationIgnored var hasTaughtPick = false
     /// Why Claude's plan wouldn't take your last message ("You've hit your 5-hour limit…"), until you send another.
     private(set) var refusal: String?
 
@@ -124,6 +128,12 @@ public final class Conversation: Identifiable {
         }
         return nil
     }
+    /// What you asked first.
+    var firstQuestion: String? {
+        guard case .user(let shown)? = items.first(where: \.isYours)?.kind else { return nil }
+        return ScreenContext.notes(in: shown).text
+    }
+
     /// What went wrong, if that's how the last answer ended.
     var lastProblem: String? {
         for item in items.reversed() {
