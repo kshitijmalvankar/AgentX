@@ -35,6 +35,9 @@ import {
   type PostToolUseHookInput,
 } from "@anthropic-ai/claude-agent-sdk";
 import { AsyncQueue } from "./asyncQueue.ts";
+import { codexService } from "./codex.ts";
+import { listChats, readChat } from "./codexChats.ts";
+import { CodexSession } from "./codexSession.ts";
 import { datedByLastMessage } from "./lastActivity.ts";
 import { agentxServer, askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
 import { isReadOnlyConnectorTool, POLICY_INSTRUCTIONS, SessionPolicy, untrustedReminder } from "./policy.ts";
@@ -100,6 +103,8 @@ const security: SecurityConfig = { pathExceptions: [], trustedRoots: [], trusted
 let trustedToolSet: ReadonlySet<string> = new Set();
 
 type StartParams = {
+  /** Who answers: Claude Code, or ChatGPT through Codex (which gets none of the options below but the text, model and effort). */
+  engine?: "claude" | "chatgpt";
   /** "assistant" adds the Mac tools (mcp__agentx__*) and reads across your home folder. */
   kind?: "coding" | "assistant";
   cwd: string;
@@ -484,6 +489,8 @@ export function toPermissionResult(answer: PermissionAnswer, suggestions: Parame
 }
 
 const live = new Map<string, LiveSession>();
+/** ChatGPT chats that are open (see codexSession.ts). */
+const liveChatGPT = new Map<string, CodexSession>();
 
 function getLive(handleId: string): LiveSession {
   const s = live.get(handleId);
@@ -491,9 +498,16 @@ function getLive(handleId: string): LiveSession {
   return s;
 }
 
+/** Either kind, for what both can do. */
+function getAny(handleId: string): LiveSession | CodexSession {
+  return liveChatGPT.get(handleId) ?? getLive(handleId);
+}
+
 export function closeAllSessions(): void {
   for (const s of live.values()) s.close();
   live.clear();
+  for (const s of [...liveChatGPT.values()]) s.close();
+  codexService.shutdown();
 }
 
 /**
@@ -558,8 +572,10 @@ export function registerSessionHandlers(): void {
   handle("sessions.list", async (p: { dir?: string; limit?: number; offset?: number }) => {
     // Dated by their last message, not the file's time (Claude Code appends bookkeeping to old sessions).
     const sessions = await datedByLastMessage(await listSessions({ dir: p.dir, limit: p.limit, offset: p.offset }));
-    const running = new Map([...live.values()].filter((s) => s.sessionId).map((s) => [s.sessionId!, s]));
-    return sessions.map((s) => ({ ...s, liveHandle: running.get(s.sessionId)?.handle, liveState: running.get(s.sessionId)?.state }));
+    const running = new Map([...live.values(), ...liveChatGPT.values()].filter((s) => s.sessionId).map((s) => [s.sessionId!, s]));
+    const chats = p.dir || !codexService.home ? [] : await listChats(codexService.home);
+    const all = chats.length ? [...sessions, ...chats].sort((a, b) => b.lastModified - a.lastModified) : sessions;
+    return all.map((s) => ({ ...s, liveHandle: running.get(s.sessionId)?.handle, liveState: running.get(s.sessionId)?.state }));
   });
 
   handle("sessions.info", async (p: { sessionId: string; dir?: string }) => {
@@ -567,12 +583,20 @@ export function registerSessionHandlers(): void {
     return info ? (await datedByLastMessage([info]))[0] : info;
   });
 
-  handle("sessions.messages", (p: { sessionId: string; dir?: string; limit?: number; offset?: number }) =>
-    getSessionMessages(p.sessionId, { dir: p.dir, limit: p.limit, offset: p.offset }),
+  handle("sessions.messages", (p: { sessionId: string; dir?: string; limit?: number; offset?: number; engine?: string }) =>
+    p.engine === "chatgpt" ? readChat(codexService.home ?? "", p.sessionId, p.offset ?? 0) : getSessionMessages(p.sessionId, { dir: p.dir, limit: p.limit, offset: p.offset }),
   );
 
   handle("session.start", (raw: StartParams) => {
     const p = withoutNulls(raw);
+    if (p.engine === "chatgpt") {
+      if (p.images?.length) throw new Error("Pictures can't be sent to ChatGPT from AgentX yet.");
+      if (!codexService.isAvailable) throw new Error("ChatGPT isn't connected. Open Settings → Account.");
+      const chat = new CodexSession({ resume: p.resume, model: p.model, effort: p.effort }, (s) => liveChatGPT.delete(s.handle));
+      liveChatGPT.set(chat.handle, chat);
+      if (p.prompt?.trim()) chat.send(p.prompt);
+      return { handle: chat.handle, sessionId: chat.sessionId };
+    }
     if (!p.cwd) throw new Error("A working folder is required.");
     const s = new LiveSession(p);
     live.set(s.handle, s);
@@ -581,18 +605,22 @@ export function registerSessionHandlers(): void {
   });
 
   handle("session.send", (p: { handle: string; text: string; images?: ImageInput[]; taint?: string }) => {
-    const s = getLive(p.handle);
+    const s = getAny(p.handle);
+    if (s instanceof CodexSession) {
+      if (p.images?.length) throw new Error("Pictures can't be sent to ChatGPT from AgentX yet.");
+      return s.send(p.text);
+    }
     if (p.taint) s.markTainted(p.taint);
     s.send(p.text, p.images ?? []);
   });
-  handle("session.isStale", async (p: { handle: string }) => ({ stale: await getLive(p.handle).isStale() }));
-  handle("session.interrupt", (p: { handle: string }) => getLive(p.handle).interrupt());
-  handle("session.setModel", (p: { handle: string; model?: string }) => getLive(p.handle).setModel(p.model));
+  handle("session.isStale", async (p: { handle: string }) => ({ stale: liveChatGPT.has(p.handle) ? false : await getLive(p.handle).isStale() }));
+  handle("session.interrupt", (p: { handle: string }) => getAny(p.handle).interrupt());
+  handle("session.setModel", (p: { handle: string; model?: string }) => getAny(p.handle).setModel(p.model));
   handle("session.setPermissionMode", (p: { handle: string; mode: PermissionMode }) => getLive(p.handle).setPermissionMode(p.mode));
   handle("session.setEffort", (p: { handle: string; effort?: EffortLevel | null; ultracode?: boolean }) =>
-    getLive(p.handle).setEffort(p.effort ?? null, p.ultracode ?? false));
+    getAny(p.handle).setEffort(p.effort ?? null, p.ultracode ?? false));
   handle("session.close", (p: { handle: string }) => {
-    live.get(p.handle)?.close();
+    (live.get(p.handle) ?? liveChatGPT.get(p.handle))?.close();
   });
   handle("session.live", () => [...live.values()].map((s) => ({ handle: s.handle, sessionId: s.sessionId, state: s.state, cwd: s.params.cwd })));
 }

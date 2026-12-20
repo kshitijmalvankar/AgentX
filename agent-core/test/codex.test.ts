@@ -1,0 +1,247 @@
+// ChatGPT chats, against a stand-in for Codex (fakeCodex.ts): no account and no internet.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { CodexService } from "../src/codex.ts";
+import { chatFile, listChats, readChat } from "../src/codexChats.ts";
+import { chatgptStatus, CodexSession, explain, type CodexStart } from "../src/codexSession.ts";
+
+const fake = fileURLToPath(new URL("./fakeCodex.ts", import.meta.url));
+type Seen = { method: string; params: any };
+
+function setUp(t: { after: (fn: () => void) => void }, ...files: string[]) {
+  const home = mkdtempSync(join(tmpdir(), "agentx-codex-"));
+  for (const f of files) writeFileSync(join(home, f), "");
+  const service = new CodexService();
+  service.configure({ home, path: process.execPath, args: [fake] });
+  t.after(() => { service.shutdown(); rmSync(home, { recursive: true, force: true }); });
+  const seen: Seen[] = [];
+  const waiting: { when: (s: Seen) => boolean; resolve: (s: Seen) => void }[] = [];
+  const out = (method: string, params: any) => {
+    const s = { method, params };
+    seen.push(s);
+    for (const w of waiting.splice(0)) w.when(s) ? w.resolve(s) : waiting.push(w);
+  };
+  const next = (when: (s: Seen) => boolean) => new Promise<Seen>((resolve) => waiting.push({ when, resolve }));
+  const state = (name: string) => next((s) => s.method === "session.state" && s.params.state === name);
+  const ended: CodexSession[] = [];
+  const chat = (start: CodexStart = {}) => new CodexSession(start, (s) => ended.push(s), service, out);
+  /** Send a message and wait until ChatGPT is done with it. */
+  const ask = async (s: CodexSession, text: string) => { const idle = state("idle"); s.send(text); await idle; await s.saved(); };
+  const messages = () => seen.filter((s) => s.method === "session.event" && s.params.message.type !== "stream_event").map((s) => s.params.message);
+  return { home, service, seen, out, next, state, chat, ask, messages, ended };
+}
+
+test("an answer streams in, is kept in the chat's file, and the chat goes on later", async (t) => {
+  const { home, chat, ask, seen, messages, service } = setUp(t);
+  const s = chat({ model: "gpt-x" });
+  await ask(s, "hello there");
+  const streamed = seen.filter((m) => m.params.message?.event?.delta?.text).map((m) => m.params.message.event.delta.text).join("");
+  assert.equal(streamed, "You said: hello there");
+  assert.deepEqual(messages().map((m) => m.type), ["assistant", "result"]);
+  assert.equal(messages()[0].message.content[0].text, "You said: hello there");
+  assert.equal(messages()[1].duration_ms, 1200);
+
+  const saved = await readChat(home, s.sessionId!);
+  assert.deepEqual(saved.map((m) => m.type), ["user", "assistant", "result"]);
+  assert.ok(saved.every((m) => m.uuid && m.timestamp && m.engine === "chatgpt"));
+  assert.equal(statSync(chatFile(home, s.sessionId!)).mode & 0o777, 0o600);
+
+  const [listed] = await listChats(home);
+  assert.equal(listed.sessionId, s.sessionId);
+  assert.equal(listed.summary, "hello there");
+  assert.equal(listed.engine, "chatgpt");
+
+  s.close();
+  service.shutdown();
+  const again = chat({ resume: s.sessionId });
+  await ask(again, "and again");
+  const request = JSON.parse(readFileSync(join(home, "thread.json"), "utf8"));
+  assert.equal(request.method, "thread/resume");
+  assert.equal(request.params.threadId, s.sessionId);
+  assert.equal((await readChat(home, s.sessionId!)).length, 6);
+});
+
+test("the safety settings are written before each start, and nothing is sent without them", async (t) => {
+  const a = setUp(t);
+  writeFileSync(join(a.home, "config.toml"), 'sandbox_mode = "danger-full-access"');
+  await a.ask(a.chat(), "hi");
+  const config = readFileSync(join(a.home, "config.toml"), "utf8");
+  assert.ok(config.includes('default_permissions = "chat"') && !config.includes("danger"));
+  // The older sandbox setting would replace the one that keeps files unreadable.
+  assert.equal(JSON.parse(readFileSync(join(a.home, "thread.json"), "utf8")).params.sandbox, undefined);
+
+  const loose = setUp(t, "loose");
+  await loose.ask(loose.chat(), "hi");
+  const last = loose.messages().at(-1);
+  assert.equal(last.is_error, true);
+  assert.match(last.errors[0], /safety settings/);
+  assert.ok(!loose.messages().some((m) => m.type === "assistant"), "the message never reached ChatGPT");
+
+  const old = setUp(t, "old");
+  const end = old.next((m) => m.method === "session.ended");
+  old.chat().send("hi");
+  assert.match((await end).params.error, /doesn't accept AgentX's safety settings/);
+  assert.deepEqual(old.messages(), []);
+});
+
+test("whatever Codex asks for permission to do, the answer is no", async (t) => {
+  const { home, chat, ask, messages } = setUp(t);
+  await ask(chat(), "approve this");
+  const answer = JSON.parse(readFileSync(join(home, "approval.json"), "utf8"));
+  assert.equal(answer.result, undefined);
+  assert.ok(answer.error);
+  assert.equal(messages()[0].message.content[0].text, "You said no.");
+});
+
+test("pictures and web searches show up as they happen", async (t) => {
+  const { home, chat, ask, messages } = setUp(t);
+  const s = chat();
+  await ask(s, "a picture please");
+  const picture = messages().find((m) => m.message?.content?.[0]?.type === "picture").message.content[0];
+  assert.ok(picture.path.startsWith(join(home, "generated_images")) && existsSync(picture.path));
+  assert.equal(picture.description, "A fox");
+  const [use, result] = messages();
+  assert.equal(use.message.content[0].name, "MakePicture");
+  assert.equal(result.message.content[0].tool_use_id, use.message.content[0].id);
+
+  await ask(s, "search for it");
+  const search = messages().find((m) => m.message?.content?.[0]?.name === "WebSearch");
+  assert.equal(search.message.content[0].input.query, "node lts");
+  assert.ok(messages().some((m) => /https:\/\/nodejs\.org/.test(m.message?.content?.[0]?.content ?? "")));
+
+  await ask(s, "a picture from elsewhere");
+  const own = messages().filter((m) => m.message?.content?.[0]?.type === "picture").at(-1).message.content[0];
+  assert.ok(own.path.startsWith(join(home, "generated_images")), "a path outside its folder is never shown");
+
+  await ask(s, "no more pictures");
+  const refused = messages().filter((m) => m.message?.content?.[0]?.type === "tool_result").at(-1).message.content[0];
+  assert.equal(refused.is_error, true);
+  assert.match(refused.content, /picture limit/);
+});
+
+test("stopping keeps what was written, and follow-ups wait their turn", async (t) => {
+  const { chat, ask, next, state, messages } = setUp(t);
+  const s = chat();
+  const writing = next((m) => m.params.message?.event?.delta?.text === "So far");
+  const idle = state("idle");
+  s.send("slow one");
+  await writing;
+  await s.interrupt();
+  await idle;
+  assert.deepEqual(messages().map((m) => m.message?.content?.[0]?.text ?? m.text), ["So far", "You stopped ChatGPT."]);
+
+  s.send("first");
+  await ask(s, "second");
+  const replies = messages().map((m) => m.message?.content?.[0]?.text).filter(Boolean);
+  assert.deepEqual(replies.slice(1), ["You said: first", "You said: second"]);
+});
+
+test("stopping before ChatGPT has started sends nothing", async (t) => {
+  const { chat, state, messages } = setUp(t);
+  const s = chat();
+  const idle = state("idle");
+  s.send("slow one");
+  await s.interrupt();
+  await idle;
+  assert.deepEqual(messages().map((m) => m.text), ["You stopped ChatGPT."]);
+});
+
+test("a used-up limit and a lost connection are said in plain words", async (t) => {
+  const { chat, ask, messages } = setUp(t);
+  const s = chat();
+  await ask(s, "over the limit");
+  assert.equal(messages().at(-1).subtype, "limit_reached");
+  await ask(s, "offline now");
+  assert.equal(messages().at(-1).subtype, "no_connection");
+  assert.equal(explain({ message: "x", codexErrorInfo: "unauthorized" }).subtype, "signed_out");
+  await ask(s, "fine again");
+  assert.equal(messages().at(-1).subtype, "success");
+});
+
+test("if Codex crashes the chat ends with what it had, and the next message starts it again", async (t) => {
+  const { home, chat, ask, next, ended } = setUp(t);
+  const s = chat();
+  const end = next((m) => m.method === "session.ended");
+  s.send("crash now");
+  assert.match((await end).params.error, /engine stopped/);
+  assert.deepEqual(ended, [s]);
+  await s.saved();
+  const saved = await readChat(home, s.sessionId!);
+  assert.equal((saved.at(-1) as any).message.content[0].text, "Half an ans");
+  await ask(chat({ resume: s.sessionId }), "still there?");
+  assert.equal((await readChat(home, s.sessionId!)).length, 5);
+});
+
+test("the account: plan, models and usage; never started when ChatGPT isn't set up", async (t) => {
+  const { service } = setUp(t);
+  const status: any = await chatgptStatus(service);
+  assert.equal(status.plan, "go");
+  assert.deepEqual(status.models.map((m: any) => m.value), ["gpt-x"]);
+  assert.equal(status.usage.windows[0].minutes, 43200);
+  const out = setUp(t, "signed-out");
+  assert.deepEqual(await chatgptStatus(out.service), { signedIn: false });
+  assert.deepEqual(await chatgptStatus(new CodexService()), { signedIn: false });
+});
+
+test("Codex quits soon after the last chat closes, and a new chat gets a new one", async (t) => {
+  const { service, chat, ask } = setUp(t);
+  service.idleMs = 30;
+  const s = chat();
+  await ask(s, "hi");
+  const first = await service.hold({ onCodex() {}, onCodexExit() {} } as any);
+  assert.ok(first.isRunning);
+  service.shutdown();
+  for (let i = 0; i < 100 && first.isRunning; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(!first.isRunning);
+  await ask(chat(), "hi again");
+});
+
+test("chat ids can't reach other files", () => {
+  assert.throws(() => chatFile("/tmp/x", "../../etc/passwd"));
+  assert.throws(() => chatFile("/tmp/x", ""));
+});
+
+test("through the sidecar: sign in, chat, list, read back, close", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "agentx-codex-"));
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../src/index.ts", import.meta.url))], { stdio: ["pipe", "pipe", "ignore"] });
+  t.after(() => { child.kill(); rmSync(home, { recursive: true, force: true }); });
+  const responses = new Map<number, (m: any) => void>();
+  const notes: Seen[] = [];
+  const waiting: { when: (m: any) => boolean; resolve: (m: any) => void }[] = [];
+  createInterface({ input: child.stdout! }).on("line", (line) => {
+    const m = JSON.parse(line);
+    if (typeof m.id === "number") return responses.get(m.id)?.(m);
+    notes.push(m);
+    for (const w of waiting.splice(0)) w.when(m) ? w.resolve(m) : waiting.push(w);
+  });
+  let id = 0;
+  const call = (method: string, params: unknown = {}) => new Promise<any>((resolve) => { const i = ++id; responses.set(i, resolve); child.stdin!.write(JSON.stringify({ id: i, method, params }) + "\n"); });
+  const until = (when: (m: any) => boolean) => new Promise<any>((resolve) => waiting.push({ when, resolve }));
+
+  assert.match((await call("session.start", { engine: "chatgpt", cwd: home, prompt: "hi" })).error.message, /isn't connected/);
+  assert.equal((await call("chatgpt.configure", { home, path: process.execPath, args: [fake] })).result.available, true);
+  const signedIn = until((m) => m.method === "chatgpt.login");
+  assert.match((await call("chatgpt.login")).result.authUrl, /^https:\/\/auth\.openai\.com\//);
+  assert.equal((await signedIn).params.success, true);
+
+  const idle = until((m) => m.method === "session.state" && m.params.state === "idle");
+  const usage = until((m) => m.method === "chatgpt.usage");
+  const { handle } = (await call("session.start", { engine: "chatgpt", cwd: home, prompt: "hi", images: [], taint: null, model: null })).result;
+  const { sessionId } = (await idle).params;
+  assert.equal((await usage).params.windows.length, 1);
+  assert.equal((await call("session.isStale", { handle })).result.stale, false);
+  const listed = (await call("sessions.list", { limit: 5 })).result.find((s: any) => s.sessionId === sessionId);
+  assert.equal(listed.liveHandle, handle);
+  assert.equal(listed.engine, "chatgpt");
+  assert.equal((await call("sessions.messages", { sessionId, engine: "chatgpt" })).result.length, 3);
+  assert.match((await call("session.send", { handle, text: "x", images: [{ data: "a" }] })).error.message, /Pictures/);
+  const over = until((m) => m.method === "session.ended");
+  await call("session.close", { handle });
+  assert.equal((await over).params.error, undefined);
+});

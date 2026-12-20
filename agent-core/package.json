@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.ts",
+    "test": "node --test --test-timeout=60000 test/*.test.ts",
     "audit": "npm audit --omit=dev --audit-level=high"
   },
   "dependencies": {

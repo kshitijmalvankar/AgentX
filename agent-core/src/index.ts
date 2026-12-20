@@ -3,6 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { handle, listen, log, notify } from "./rpc.ts";
+import { registerChatGPTHandlers } from "./codexSession.ts";
 import { registerMacToolHandlers } from "./macTools.ts";
 import { closeAllSessions, registerSessionHandlers } from "./sessions.ts";
 
@@ -14,6 +15,7 @@ const VERSION = "0.1.0";
 handle("core.hello", () => ({ version: VERSION, sdkVersion, node: process.version, pid: process.pid }));
 registerSessionHandlers();
 registerMacToolHandlers();
+registerChatGPTHandlers();
 
 function shutdown(): void {
   closeAllSessions();
