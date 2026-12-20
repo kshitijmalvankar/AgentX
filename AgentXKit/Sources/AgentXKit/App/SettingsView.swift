@@ -141,6 +141,7 @@ private struct AssistantSettings: View {
     var body: some View {
         Form {
             PermissionsSection()
+            ChatChoiceSection()
             LauncherSettingsSection()
             ScreenContextSection()
             Section {

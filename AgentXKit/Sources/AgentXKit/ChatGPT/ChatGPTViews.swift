@@ -37,7 +37,7 @@ struct ChatGPTAccountSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .task { await store.refreshIfNeeded() }
+        .task(id: store.setup) { await store.refreshIfNeeded() }
     }
 
     @ViewBuilder private var account: some View {
@@ -63,6 +63,46 @@ struct ChatGPTAccountSection: View {
                 Spacer()
                 Button("Sign In with ChatGPT…") { Task { await store.signIn() } }
             }
+        }
+    }
+}
+
+/// Settings → Assistant → Claude or ChatGPT.
+struct ChatChoiceSection: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(ChatChoiceSettings.onKey) private var isOn = true
+    @AppStorage(ChatChoiceSettings.everydayKey) private var everyday = ChatChoiceSettings.Everyday.claudeFirst.rawValue
+    @AppStorage(ChatChoiceSettings.limitKey) private var limit = ChatChoiceSettings.defaultLimit
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $isOn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Let AgentX choose for new chats")
+                    Text("Apple's on-device model sorts your question on this Mac as you type. You see who will answer before you send, and one click changes it.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if isOn {
+                Picker("Everyday questions", selection: $everyday) {
+                    ForEach(ChatChoiceSettings.Everyday.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                if everyday == ChatChoiceSettings.Everyday.claudeFirst.rawValue {
+                    Picker("Switch to ChatGPT at", selection: $limit) {
+                        ForEach([0.5, 0.6, 0.7, 0.8, 0.9], id: \.self) { Text("\(Int($0 * 100))% of Claude's 5-hour limit").tag($0) }
+                    }
+                }
+            }
+            if !model.chatGPT.isSignedIn {
+                Text("ChatGPT isn't connected, so every chat goes to Claude. Connect it in Account.").font(.callout).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Claude or ChatGPT")
+        } footer: {
+            Text("Anything about you or your Mac goes to Claude, and so does anything AgentX isn't sure about. Pictures go to ChatGPT. Code and careful work go to Claude, or to ChatGPT while Claude's limit is used up.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 }

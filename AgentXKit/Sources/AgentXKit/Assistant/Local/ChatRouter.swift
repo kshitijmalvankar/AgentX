@@ -50,12 +50,15 @@ enum ChatRouter {
             /// Claude's limit is used up and this is personal, or could be: wait, or send it to ChatGPT yourself.
             case personalWaits, unsureWaits
             case unsure
+
+            /// Something for you to decide.
+            var needsYou: Bool { [.pictureNeedsChatGPT, .personalWaits, .unsureWaits].contains(self) }
         }
 
         var engine: ChatEngine
         var reason: Reason
 
-        /// The few words next to the name, or nil when there's nothing to explain.
+        /// The few words next to the name, or nil when there's nothing to explain. They read on from it: "Claude: about you or your Mac".
         var why: String? {
             switch reason {
             case .yours, .unsure, .everyday: nil
@@ -111,7 +114,7 @@ enum ChatRouter {
     private static let macOrder = #"^(please |can you |could you )?(open|close|quit|launch|hide|minimi[sz]e|mute|unmute|lock|restart|shut down|empty|delete|rename|move|copy|paste|play|pause|turn (on|off|up|down))\b"#
 
     /// Asking for a picture to be made: a verb and a kind of picture near each other, or a verb that only means drawing.
-    private static let pictureRequest = #"^(please )?(draw|paint|sketch|illustrate)\b|\b(make|create|generate|design|produce|give me|i need|i want|i'd like|show me)\b.{0,40}\b(pictures?|images?|photos?|photo-?realistic|illustrations?|logos?|icons?|stickers?|wallpapers?|posters?|cartoons?|drawings?|paintings?|portraits?|avatars?|banners?|clip ?art|artwork)\b|^(a|an|some)\b.{0,20}\b(pictures?|images?|photos?|illustrations?|logos?|icons?|stickers?|wallpapers?|posters?|cartoons?|drawings?|paintings?|portraits?) of\b"#
+    private static let pictureRequest = #"^(please )?(draw|paint|sketch|illustrate)\b|\b(make|create|generate|design|produce|give me|i need|i want|i'd like|show me)\b.{0,40}\b(pictures?|images?|photos?|photo-?realistic|illustrations?|logos?|icons?|stickers?|wallpapers?|posters?|cartoons?|drawings?|paintings?|portraits?|avatars?|banners?|clip ?art|artwork)\b|^(a|an|some)\b.{0,20}\b(pictures?|images?|photos?|illustrations?|logos?|icons?|stickers?|wallpapers?|posters?|cartoons?|drawings?|paintings?|portraits?) of\b|^(a|an)\b.{0,20}\b(logo|icon|poster|wallpaper|banner|sticker) for (a|an)\b"#
 
     /// A picture of you, your people or your home, or made from one you have.
     private static let yourPicture = #"\b(of|like|with|from) (me|us)\b|\bme as\b|\bmyself\b|\battached\b|\b(my|this|these|our) (own )?(photos?|pictures?|images?|face|selfie|house|home|flat|kids?|son|daughter|wife|husband|partner|family)\b"#
@@ -174,6 +177,13 @@ enum ChatRouter {
         Message: rules of snap → anyone
         anyone: the same answer for everybody. asker: depends on the writer's own life, home, people, things or computer.
         """
+
+    /// Gets Apple's model ready on your first keystroke: from cold, the first answer takes about 3 seconds instead of 1.
+    @MainActor
+    static func warmUp() {
+        guard LocalCommands.shared.isAvailable else { return }
+        LanguageModelSession(instructions: instructions).prewarm()
+    }
 
     /// What `text` is about, or nil when that can't be told (then it's Claude's).
     @MainActor

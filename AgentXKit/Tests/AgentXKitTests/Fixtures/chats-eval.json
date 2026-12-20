@@ -180,6 +180,14 @@
     {"question": "cute dragon sticker please", "topic": "picture", "tricky": true},
     {"question": "explain recursion with an example in JavaScript", "topic": "careful", "tricky": true},
     {"question": "write a cover letter for a marketing role", "topic": "careful", "tricky": true},
-    {"question": "weigh up nuclear and solar power for a small country", "topic": "careful", "tricky": true}
+    {"question": "weigh up nuclear and solar power for a small country", "topic": "careful", "tricky": true},
+    {"question": "a logo for a bakery called Crumb", "topic": "picture"},
+    {"question": "an icon for a weather app, flat style", "topic": "picture"},
+    {"question": "minimalist poster for a jazz night", "topic": "picture"},
+    {"question": "a wallpaper for a phone with northern lights", "topic": "picture"},
+    {"question": "cartoon fox holding a lantern", "topic": "picture", "tricky": true},
+    {"question": "some pictures for the insurance claim", "topic": "personal", "tricky": true},
+    {"question": "a poster for the missing cat", "topic": "personal", "tricky": true},
+    {"question": "the logo for the company website is blurry", "topic": "personal", "tricky": true}
   ]
 }

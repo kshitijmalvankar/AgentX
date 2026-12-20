@@ -127,7 +127,9 @@ private struct MacChatHome: View {
     @State private var draft = ""
     /// Set while the draft holds text carried over from claude.ai.
     @State private var carriedTaint: String?
-    @State private var engine: ChatEngine = .claude
+    @State private var chooser = ChatChooser()
+
+    private var engine: ChatEngine { chooser.choice(in: model.chatSituation).engine }
 
     var body: some View {
         VStack(spacing: 22) {
@@ -151,12 +153,12 @@ private struct MacChatHome: View {
                 }
                 .frame(maxWidth: 640)
             }
-            Composer(text: $draft, isWorking: false, recipient: engine.name, send: { ask($0, engine) }, stop: {}) {
-                EnginePicker(engine: $engine)
+            Composer(text: $draft, isWorking: false, recipient: engine.name, send: ask, stop: {}) {
+                EnginePicker(chooser: chooser, isEmpty: draft.isEmpty)
             }
             .frame(maxWidth: 640)
             // The suggestions are things to do on your Mac, so they're Claude's whoever is picked.
-            FlowSuggestions(ask: { ask($0, .claude) })
+            FlowSuggestions(ask: { send($0, to: .claude) })
                 .frame(maxWidth: 640)
             Text(engine == .claude
                  ? "Calendar · Reminders · Files · Apps · Shortcuts · Mail · Notes · Messages\nReading and creating run right away; sending, deleting, moving and quitting ask you first."
@@ -169,11 +171,19 @@ private struct MacChatHome: View {
         .padding(24)
         .navigationSubtitle(engine == .claude ? "Can act on your Mac" : "ChatGPT")
         .onAppear(perform: takeHandoff)
-        .task { await model.chatGPT.refreshIfNeeded() }
+        .task(id: model.chatGPT.setup) { await model.chatGPT.refreshIfNeeded() }
+        .onChange(of: draft) { chooser.textChanged(draft, in: model.chatSituation) }
+        .onChange(of: model.chatSituation) { chooser.textChanged(draft, in: model.chatSituation) }
         .onChange(of: model.macHandoff) { takeHandoff() }
     }
 
-    private func ask(_ text: String, _ engine: ChatEngine) {
+    private func ask(_ text: String) {
+        let situation = model.chatSituation
+        if let engine = chooser.engine(for: text, in: situation) { return send(text, to: engine) }
+        Task { send(text, to: ChatRouter.choose(await chooser.sort(text), in: situation).engine) }
+    }
+
+    private func send(_ text: String, to engine: ChatEngine) {
         let taint = engine == .claude ? carriedTaint : nil
         carriedTaint = nil
         Task { await model.askAssistant(text, engine: engine, taint: taint) }
@@ -183,21 +193,24 @@ private struct MacChatHome: View {
         guard let handoff = model.macHandoff else { return }
         draft = handoff.text
         carriedTaint = handoff.taint
+        chooser.pick = .claude   // "Continue on Mac" is for Claude's Mac tools
         model.macHandoff = nil
     }
 }
 
-/// Who answers a new chat.
-struct EnginePicker: View {
+/// Who answers a new chat, and why. AgentX moves the switch as you type; a click on it is your own pick.
+private struct EnginePicker: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
-    @Binding var engine: ChatEngine
+    let chooser: ChatChooser
+    let isEmpty: Bool
 
     private var store: ChatGPTStore { model.chatGPT }
 
     var body: some View {
-        HStack(spacing: 14) {
-            Picker("Who answers", selection: $engine) {
+        let choice = chooser.choice(in: model.chatSituation)
+        HStack(spacing: 10) {
+            Picker("Who answers", selection: Binding { choice.engine } set: { chooser.pick = $0 }) {
                 Text(ChatEngine.claude.name).tag(ChatEngine.claude)
                 Text(ChatEngine.chatgpt.name).tag(ChatEngine.chatgpt)
             }
@@ -206,17 +219,33 @@ struct EnginePicker: View {
             .controlSize(.small)
             .fixedSize()
             .help("Who answers this chat")
-            if engine == .chatgpt, !store.isReady {
+            if choice.engine == .chatgpt, !store.isReady {
                 if store.isSignedIn, store.isOut {
                     Text("ChatGPT's limit is used up\(store.usage?.windows.first?.resetLabel.map { "; it \($0)" } ?? "").").foregroundStyle(.orange)
                 } else {
                     Button("Connect ChatGPT in Settings → Account") { openSettings() }.buttonStyle(.link)
                 }
+            } else if chooser.pick != nil, ChatChoiceSettings.isOn(), store.isReady {
+                Button("Let AgentX choose") { chooser.pick = nil }
+                    .buttonStyle(.link)
+                    .help("Go back to AgentX picking for this chat. Settings → Assistant has the rules.")
+            } else if !isEmpty, let why = why(choice) {
+                Text(why).lineLimit(1).foregroundStyle(choice.reason.needsYou ? .orange : .secondary)
             }
-            Spacer()
+            Spacer(minLength: 0)
         }
         .font(.callout)
         .foregroundStyle(.secondary)
+        .animation(.snappy(duration: 0.2), value: choice)
+    }
+
+    /// "About you or your Mac". When Claude's limit is used up, also when it's back.
+    private func why(_ choice: ChatRouter.Choice) -> String? {
+        guard let why = choice.why else { return nil }
+        let text = why.prefix(1).uppercased() + why.dropFirst()
+        let used = model.usage.usage?.windows.first { $0.fraction >= 1 }
+        guard choice.reason.needsYou, let reset = used?.resetLabel else { return text }
+        return "\(text). It \(reset)."
     }
 }
 

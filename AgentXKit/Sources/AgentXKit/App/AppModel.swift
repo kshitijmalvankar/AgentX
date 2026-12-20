@@ -367,6 +367,9 @@ public final class AppModel {
         _ = try? await client.call("tools.register", ["tools": MacToolbox.definitions])
     }
 
+    /// What picking Claude or ChatGPT for a new chat depends on.
+    var chatSituation: ChatRouter.Situation { .now(claude: usage.usage, chatGPTReady: chatGPT.isReady) }
+
     /// Ask the assistant something (the Mac side of Chats and the launcher), or ChatGPT.
     /// `taint` starts a new conversation as having read untrusted content.
     @discardableResult
