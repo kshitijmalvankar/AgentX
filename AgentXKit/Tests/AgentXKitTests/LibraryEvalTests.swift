@@ -75,7 +75,11 @@ struct LibraryEvalTests {
         let others = try await eval.fill(index, hay: hay)
         let asked = eval.questions.filter(\.isByMeaning).count, exact = eval.questions.filter { $0.type == .exact }.count
         let empty = eval.questions.filter { $0.type == .none }.count
-        print("\n=== \(eval.passages.count) passages with answers, hidden among \(others) others")
+        let indexer = LibraryIndexer(index: index, settings: .init(folders: [], notes: false, conversations: true), pauses: { false }) { _, _ in }
+        let learned = await ContinuousClock().measure { await indexer.understandAll() }
+        let search = LibrarySearch(index: index)
+        print("\n=== \(eval.passages.count) passages with answers, hidden among \(others) others · \((learned / (eval.passages.count + others)).formatted(.units(allowed: [.milliseconds]))) each to learn what it means")
+        #expect(try await index.counts().waiting == 0)
         #expect(others >= 1_000, "too few other passages for a fair test")
 
         // Finding: where the right passage ranks.
@@ -88,9 +92,9 @@ struct LibraryEvalTests {
             print("=== finds · \(name), top \(top): \(meaning) of \(asked) by meaning, \(exactFound) of \(exact) exact")
             return exactFound
         }
-        let claude = try await finds("Claude's library_search", top: 8) { try await index.search($0, limit: 8) }
+        let claude = try await finds("Claude's library_search", top: 8) { await search.hits(for: $0, limit: 8) }
         let launcher = try await finds("the launcher", top: LibraryAnswer.passages) {
-            try await index.search($0, related: await LibraryQuestion.relatedWords(for: $0), limit: LibraryAnswer.passages)
+            await search.hits(for: $0, related: true, limit: LibraryAnswer.passages)
         }
         #expect(claude == exact && launcher == exact)
 
@@ -98,7 +102,7 @@ struct LibraryEvalTests {
         var right = 0, exactRight = 0, wrong: [String] = [], madeUp: [String] = []
         let clock = ContinuousClock(), start = clock.now
         for q in eval.questions {
-            guard let answer = await LibraryAnswer.ask(q.question, in: index) else { continue }
+            guard let answer = await LibraryAnswer.ask(q.question, in: search) else { continue }
             let line = "\(q.question) → \(answer.text) [\(answer.sources.map(\.title).joined(separator: ", "))]"
             if q.type == .none { madeUp.append(line) }
             else if !answer.sources.contains(where: { q.answers.contains($0.ref) }) { wrong.append(line) }
@@ -109,5 +113,8 @@ struct LibraryEvalTests {
               + "\(madeUp.count) of \(empty) made up · \(each.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))) a question")
         for line in wrong { print("=== wrong: \(line)") }
         for line in madeUp { print("=== made up: \(line)") }
+        // Where it stood in December 2026 was 20, 12, 3 and 0. Apple's models vary a little between macOS versions.
+        #expect(right >= 18 && exactRight == exact)
+        #expect(wrong.count <= 3 && madeUp.isEmpty)
     }
 }

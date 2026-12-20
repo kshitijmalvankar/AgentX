@@ -1,12 +1,11 @@
 import Foundation
 import FoundationModels
 
-/// Searching by meaning: Apple's on-device model lists the words a passage that
-/// answers your question would use ("can I keep a cat in my flat?" → pet,
-/// tenant, lease…), so the word search finds the lease clause that never says
-/// "cat". Apple's text-vector models were tried first and couldn't tell a
-/// lease from a dentist's note; this works much better and needs nothing new
-/// stored.
+/// Widening the search by words: Apple's on-device model lists the words a
+/// passage that answers your question would use ("can I keep a cat in my flat?"
+/// → pet, tenant, lease…), so the word search finds the lease clause that never
+/// says "cat". It works alongside the search by meaning (Embedder): each finds
+/// passages the other misses.
 enum LibraryQuestion {
     @Generable(description: "Search words for a keyword search.")
     struct Output {

@@ -2,8 +2,9 @@ import Foundation
 import Observation
 
 /// Does the Library's reading in the background, one job at a time: walk the
-/// folders, read changed files, conversations and notes. It slows down for
-/// Low Power Mode and a hot Mac.
+/// folders, read changed files, conversations and notes, then work out what
+/// each new passage means, so it can be found in other words. It waits in Low
+/// Power Mode and when the Mac runs hot.
 actor LibraryIndexer {
     struct Settings: Sendable, Equatable {
         var folders: [String]
@@ -21,6 +22,8 @@ actor LibraryIndexer {
 
     enum Progress: Sendable {
         case reading(String)
+        /// Making vectors, with this many passages to go.
+        case understanding(Int)
         case paused
         case idle
         case problem(String?)
@@ -37,10 +40,12 @@ actor LibraryIndexer {
     private let report: Report
     /// Whether to wait for now (Low Power Mode, a hot Mac); tests read regardless.
     private let pauses: @Sendable () -> Bool
+    private let embedder: any TextEmbedder
 
-    init(index: LibraryIndex, settings: Settings, pauses: @escaping @Sendable () -> Bool = { LibraryIndexer.shouldPause },
-         report: @escaping Report) {
+    init(index: LibraryIndex, settings: Settings, embedder: any TextEmbedder = Embedder.shared,
+         pauses: @escaping @Sendable () -> Bool = { LibraryIndexer.shouldPause }, report: @escaping Report) {
         self.index = index
+        self.embedder = embedder
         self.settings = settings
         self.pauses = pauses
         self.report = report
@@ -67,8 +72,10 @@ actor LibraryIndexer {
     }
 
     private func run() async {
-        while !stopped, !jobs.isEmpty {
-            await perform(jobs.removeFirst())
+        while !stopped {
+            // Reading comes first: passages can be found by their words right away.
+            if !jobs.isEmpty { await perform(jobs.removeFirst()) }
+            else if await !understandMore(), jobs.isEmpty { break }
         }
         isRunning = false
         report(.idle, try? await index.counts())
@@ -84,6 +91,31 @@ actor LibraryIndexer {
             }
         } catch {
             report(.problem(error.localizedDescription), nil)
+        }
+    }
+
+    // MARK: Meaning
+
+    /// Every passage that's waiting (the eval; the app does it between jobs).
+    func understandAll() async { while await understandMore() {} }
+
+    /// Make vectors for the next few passages. False when none are waiting, or the model can't run here.
+    private func understandMore() async -> Bool {
+        do {
+            guard try await !index.waiting(limit: 1).isEmpty else { return false }
+            await waitForGoodConditions()
+            guard let model = await embedder.prepare() else { return false }
+            try await index.useModel(model)
+            report(.understanding(try await index.counts().waiting), nil)
+            var made: [(id: Int64, vector: [Float]?)] = []
+            for passage in try await index.waiting(limit: 32) where !stopped {
+                made.append((passage.id, await embedder.vector(for: passage.text)))
+            }
+            try await index.store(made)
+            return !made.isEmpty
+        } catch {
+            report(.problem(error.localizedDescription), nil)
+            return false
         }
     }
 
@@ -221,9 +253,30 @@ actor LibraryIndexer {
     }
 }
 
+/// One search of the index, as everything in AgentX does it: by the query's own
+/// words, by its meaning, and for a question by related words too.
+struct LibrarySearch: Sendable {
+    let index: LibraryIndex
+    var embedder: any TextEmbedder = Embedder.shared
+
+    /// `related`: also look for the words an answer would use, worked out on this
+    /// Mac. The launcher and Settings ask for it; Claude picks its own words.
+    func hits(for query: String, related: Bool = false, kinds: Set<LibraryKind> = Set(LibraryKind.allCases), limit: Int = 8) async -> [LibraryHit] {
+        async let words = related ? LibraryQuestion.relatedWords(for: query) : []
+        let vector = await vector(for: query)
+        return (try? await index.search(query, related: words, vector: vector, kinds: kinds, limit: limit)) ?? []
+    }
+
+    /// The query's vector, or nil when the index has none to compare it with (yet).
+    private func vector(for query: String) async -> [Float]? {
+        guard let model = try? await index.embeddingModel(), await embedder.prepare() == model else { return nil }
+        return await embedder.vector(for: query)
+    }
+}
+
 /// AgentX's Library: an index on this Mac of the folders you choose, your
-/// Apple Notes and your conversations with Claude, searched by their words and
-/// related words (LibraryQuestion). The launcher answers from it on this Mac; Claude searches it with
+/// Apple Notes and your conversations with Claude, searched by their words,
+/// related words (LibraryQuestion) and meaning (Embedder). The launcher answers from it on this Mac; Claude searches it with
 /// library_search and gets passages instead of whole files. Off until you
 /// turn it on in Settings → Library.
 @MainActor
@@ -234,6 +287,7 @@ public final class LibraryStore {
     public enum Activity: Equatable, Sendable {
         case idle
         case reading(String)
+        case understanding(Int)
         case paused
     }
 
@@ -341,7 +395,12 @@ public final class LibraryStore {
         activity = .idle
     }
 
+    /// After this long without a search, the meaning model and its vectors leave memory.
+    static let idleInterval: TimeInterval = 300
+
     private func tick() async {
+        await index?.releaseVectors(idleFor: Self.idleInterval)
+        await Embedder.shared.unload(idleFor: Self.idleInterval)
         enqueue(.conversations)
         if Date().timeIntervalSince(lastNotesSweep) >= Self.notesInterval {
             lastNotesSweep = Date()
@@ -363,6 +422,7 @@ public final class LibraryStore {
         if let counts { self.counts = counts }
         switch progress {
         case .reading(let name): activity = .reading(name)
+        case .understanding(let left): activity = .understanding(left)
         case .paused: activity = .paused
         case .idle:
             activity = .idle
@@ -458,14 +518,13 @@ public final class LibraryStore {
     /// this Mac (the launcher and Settings ask for it; Claude picks its own words).
     public func search(_ query: String, kinds: Set<LibraryKind> = Set(LibraryKind.allCases), limit: Int = 8, related: Bool = false) async -> [LibraryHit] {
         guard isEnabled, let index, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        let words = related ? await LibraryQuestion.relatedWords(for: query) : []
-        return (try? await index.search(query, related: words, kinds: kinds, limit: limit)) ?? []
+        return await LibrarySearch(index: index).hits(for: query, related: related, kinds: kinds, limit: limit)
     }
 
     /// An answer from the Library written on this Mac, or nil (then Claude takes the question).
     func answer(_ question: String, kinds: Set<LibraryKind> = Set(LibraryKind.allCases), about app: String? = nil) async -> LibraryAnswer.Result? {
         guard isEnabled, let index else { return nil }
-        return await LibraryAnswer.ask(question, in: index, kinds: kinds, about: app)
+        return await LibraryAnswer.ask(question, in: LibrarySearch(index: index), kinds: kinds, about: app)
     }
 
     /// One line for Settings: "120 files · 85 notes · 40 conversations · 6,200 passages".

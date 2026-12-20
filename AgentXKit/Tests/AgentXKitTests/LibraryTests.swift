@@ -236,6 +236,124 @@ struct LibraryIndexTests {
     }
 }
 
+/// A stand-in for Apple's text model: a few topics, each its own direction.
+struct TopicEmbedder: TextEmbedder {
+    var model = "topics/1"
+    static let topics = [["pet", "cat", "dog", "kitten"], ["rent", "pay", "money"], ["flight", "plane", "airport"]]
+    func prepare() async -> String? { model }
+    func vector(for text: String) async -> [Float]? {
+        let words = Set(LibraryText.words(text).map(LibraryText.stem))
+        return Embedder.unit(Self.topics.map { Float(words.intersection($0).count) } + [0.01])
+    }
+}
+
+@Suite("Library: search by meaning")
+struct LibraryMeaningTests {
+    private func index() throws -> (LibraryIndex, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LibraryMeaning-\(UUID().uuidString)", isDirectory: true)
+        return (try LibraryIndex(url: dir.appendingPathComponent("index.sqlite")), dir)
+    }
+
+    private func doc(_ ref: String, _ texts: [String], kind: LibraryKind = .file, title: String = "Doc") -> LibraryDocument {
+        LibraryDocument(kind: kind, ref: ref, title: title, detail: nil, modified: Date(timeIntervalSince1970: 0), size: 1,
+                        pieces: texts.map { Chunker.Piece(text: $0, locator: nil) })
+    }
+
+    private func learn(_ index: LibraryIndex, with embedder: any TextEmbedder = TopicEmbedder()) async {
+        await LibraryIndexer(index: index, settings: .init(folders: [], notes: false, conversations: false), embedder: embedder, pauses: { false }) { _, _ in }
+            .understandAll()
+    }
+
+    @Test func findsPassagesThatShareNoWords() async throws {
+        let (index, dir) = try index()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await index.replace(doc("/lease", ["Tenants may have one pet with consent.", "The rent is due on the first."]))
+        try await index.replace(doc("conversation:/trip", ["Our flight is at nine."], kind: .conversation))
+        let search = LibrarySearch(index: index, embedder: TopicEmbedder())
+        #expect(await search.hits(for: "can my kitten live here?").isEmpty, "no vectors yet: words only")
+        #expect(try await index.counts().waiting == 3)
+
+        await learn(index)
+        #expect(try await index.counts().waiting == 0)
+        let hits = await search.hits(for: "can my kitten live here?", kinds: [.file])
+        #expect(hits.first?.text.contains("one pet") == true)
+        #expect(hits.first?.keywordHits == 0)
+        #expect(await search.hits(for: "which airport", kinds: [.conversation]).map(\.ref) == ["conversation:/trip"])
+        #expect(await search.hits(for: "which airport", kinds: [.file]).allSatisfy { $0.kind == .file })
+    }
+
+    @Test func unchangedPassagesKeepTheirVectors() async throws {
+        let (index, dir) = try index()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let search = LibrarySearch(index: index, embedder: TopicEmbedder())
+        try await index.replace(doc("/a", ["One pet is fine.", "The rent is due."]))
+        await learn(index)
+        _ = await search.hits(for: "kitten")   // the vectors are in memory now
+        try await index.replace(doc("/a", ["One pet is fine.", "The flight is at nine."]))
+        #expect(try await index.counts().waiting == 1, "only the new passage")
+        #expect(await search.hits(for: "kitten").first?.text == "One pet is fine.")
+        await learn(index)
+        #expect(await search.hits(for: "airport").first?.text == "The flight is at nine.")
+        // Gone from the index, gone from the vectors.
+        try await index.remove(refs: ["/a"])
+        #expect(await search.hits(for: "kitten").isEmpty)
+        #expect(try await index.counts() == LibraryIndex.Counts())
+    }
+
+    @Test func vectorsFromAnotherModelArentUsed() async throws {
+        let (index, dir) = try index()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await index.replace(doc("/a", ["One pet is fine."]))
+        await learn(index)
+        // macOS updated its model: words only, until the passages are learned again.
+        var newer = TopicEmbedder()
+        newer.model = "topics/2"
+        #expect(await LibrarySearch(index: index, embedder: newer).hits(for: "kitten").isEmpty)
+        try await index.replace(doc("/b", ["The rent is due."]))
+        await learn(index, with: newer)
+        #expect(try await index.embeddingModel() == "topics/2")
+        #expect(try await index.counts().waiting == 0)
+        #expect(await LibrarySearch(index: index, embedder: newer).hits(for: "kitten").first?.ref == "/a")
+    }
+
+    @Test func vectorsSurviveClosingAndReopening() async throws {
+        let (index, dir) = try index()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await index.replace(doc("/a", ["One pet is fine."]))
+        await learn(index)
+        await index.releaseVectors(idleFor: 0)
+        let again = try LibraryIndex(url: dir.appendingPathComponent("index.sqlite"))
+        #expect(try await again.counts().waiting == 0)
+        #expect(await LibrarySearch(index: again, embedder: TopicEmbedder()).hits(for: "kitten").first?.ref == "/a")
+        #expect(LibraryIndex.floats(LibraryIndex.data([1, -0.5, 0.25])) == [1, -0.5, 0.25])
+        #expect(LibraryIndex.floats(Data()) == nil, "a passage the model couldn't read")
+    }
+
+    @Test func aPassageTheModelCantReadIsntTriedAgain() async throws {
+        struct Unreadable: TextEmbedder {
+            func prepare() async -> String? { "x" }
+            func vector(for text: String) async -> [Float]? { nil }
+        }
+        let (index, dir) = try index()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await index.replace(doc("/a", ["家賃は毎月一日です。 rent"]))
+        await learn(index, with: Unreadable())
+        #expect(try await index.counts().waiting == 0)
+        #expect(await LibrarySearch(index: index, embedder: Unreadable()).hits(for: "rent").count == 1, "still found by its words")
+    }
+
+    /// Apple's own model, when this Mac has it.
+    @Test func applesModelPutsSimilarThingsCloser() async throws {
+        guard await Embedder.shared.prepare() != nil else { return }
+        func dot(_ a: [Float], _ b: [Float]) -> Float { zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } }
+        let question = try #require(await Embedder.shared.vector(for: "when does our plane leave?"))
+        let flight = try #require(await Embedder.shared.vector(for: "The flight departs at 22:35 from terminal B."))
+        let recipe = try #require(await Embedder.shared.vector(for: "Fry the onions until golden, then add the garlic."))
+        #expect(abs(dot(question, question) - 1) < 0.001)
+        #expect(dot(question, flight) > dot(question, recipe))
+    }
+}
+
 @Suite("Library: related words")
 struct LibraryQuestionTests {
     @Test func cleanKeepsNewSingleWords() {
@@ -500,5 +618,19 @@ struct LibraryAnswerTests {
         #expect(answer?.text == "1,450 euro a month.")
         #expect(answer?.sources.map(\.ref) == ["/a/lease.pdf", "/a/bank.txt"], "one button per source; made-up numbers dropped")
         #expect(LibraryAnswer.result(.init(found: true, answer: "Yes.", sources: []), hits: hits)?.sources.map(\.ref) == ["/a/lease.pdf"])
+    }
+
+    /// The free-text reply of Apple's permissive mode, when the safety filter refused the question.
+    @Test func freeTextRepliesAreCheckedToo() {
+        let hits = [hit("Allergic to penicillin.", ref: "/a/medical.txt", question: "x"), hit("Rent 1,450", ref: "/a/bank.txt", question: "x")]
+        let answer = LibraryAnswer.plainResult("Penicillin [1].", hits: hits)
+        #expect(answer?.text == "Penicillin.")
+        #expect(answer?.sources.map(\.ref) == ["/a/medical.txt"])
+        #expect(LibraryAnswer.plainResult("[NOT FOUND]", hits: hits) == nil)
+        #expect(LibraryAnswer.plainResult("Not found [1]", hits: hits) == nil)
+        #expect(LibraryAnswer.plainResult("4 [1]", hits: hits) == nil, "no answer in it")
+        #expect(LibraryAnswer.plainResult("[2]", hits: hits) == nil)
+        #expect(LibraryAnswer.plainResult("Penicillin.", hits: hits) == nil, "no source")
+        #expect(LibraryAnswer.plainResult("Penicillin [7].", hits: hits) == nil, "no such source")
     }
 }

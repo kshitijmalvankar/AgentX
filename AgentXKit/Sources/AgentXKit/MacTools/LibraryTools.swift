@@ -9,7 +9,7 @@ enum LibraryTools {
 
     static var all: [MacTool] {[
         MacTool("library_search", area: "Library", summary: "Search your Library", risk: .read,
-                description: "Search the user's Library: an index on this Mac of the folders they chose, their Apple Notes and their past conversations with Claude. Returns the best passages with where they come from (file path and page or heading, note, or conversation and date), not whole files. It matches words in any form (pet finds pets), so include synonyms and words the answer would contain, and search again with other words if the first try misses. Use it to find what the user's own documents, notes or earlier conversations say, before reading whole files.",
+                description: "Search the user's Library: an index on this Mac of the folders they chose, their Apple Notes and their past conversations with Claude. Returns the best passages with where they come from (file path and page or heading, note, or conversation and date), not whole files. It matches words in any form (pet finds pets) and finds passages with a similar meaning, best first; the closest ones come back even when nothing fits, so check that a passage is really about the question. Search again with other words, or words the answer would contain, if the first try misses. Use it to find what the user's own documents, notes or earlier conversations say, before reading whole files.",
                 parameters: [
                     .init("query", .string, "Words to look for, e.g. \"lease pets animals tenant\"."),
                     .init("kinds", .stringList, "Only these: files, notes, conversations. Default: all.", required: false),

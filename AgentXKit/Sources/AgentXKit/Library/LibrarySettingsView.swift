@@ -17,7 +17,7 @@ struct LibrarySettingsView: View {
         Form {
             Section {
                 Toggle("Search my files, notes and conversations", isOn: $library.isEnabled)
-                Text("AgentX keeps an index on this Mac of what you choose below, and finds passages by their words and, using Apple Intelligence, by related words. The launcher answers from it without Claude when it can; Claude gets only the passages it searches for, not whole files. Nothing is uploaded, and passages that look like passwords, keys or card numbers are left out.")
+                Text("AgentX keeps an index on this Mac of what you choose below, and finds passages by their words and by what they mean, using Apple's on-device models. The launcher answers from it without Claude when it can; Claude gets only the passages it searches for, not whole files. Nothing is uploaded, and passages that look like passwords, keys or card numbers are left out.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -77,6 +77,9 @@ struct LibrarySettingsView: View {
                     case .reading(let name):
                         ProgressView().controlSize(.small)
                         Text("Reading \(name)…").lineLimit(1).truncationMode(.middle)
+                    case .understanding(let left):
+                        ProgressView().controlSize(.small)
+                        Text("Learning what \(left.formatted()) passages mean…")
                     case .paused:
                         Image(systemName: "pause.circle")
                         Text("Paused while the Mac is in Low Power Mode or running hot")
