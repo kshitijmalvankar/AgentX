@@ -123,6 +123,7 @@ test("pictures and web searches show up as they happen", async (t) => {
   const refused = messages().filter((m) => m.message?.content?.[0]?.type === "tool_result").at(-1).message.content[0];
   assert.equal(refused.is_error, true);
   assert.match(refused.content, /picture limit/);
+  assert.ok(messages().some((m) => m.subtype === "notice" && /picture limit/.test(m.text)), "the reason shows in the chat");
 });
 
 test("stopping keeps what was written, and follow-ups wait their turn", async (t) => {

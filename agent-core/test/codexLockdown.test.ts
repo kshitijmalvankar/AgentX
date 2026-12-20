@@ -1,15 +1,17 @@
 // The real Codex with AgentX's settings, and a pretend model that tries to get out:
 // writing, changing, deleting and reading files, importing Node, running a command.
+// It also looks at what a chat sends: your message and AgentX's instructions, nothing about this Mac.
 // Run after updating Codex. No account, no internet, no plan usage. Skipped without Codex.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { emptyFolder, lockdown } from "../src/codex.ts";
+import { instructions } from "../src/codexSession.ts";
 
 function installed(): string | undefined {
   try {
@@ -40,11 +42,14 @@ test("the real Codex can't touch anything with AgentX's settings", { skip: codex
   const listTools = `text("tools: " + Object.keys(tools).join(" "))`;
   let tools: string | undefined, warmUps = 0;
   const outcomes: string[] = [];
+  let first = "";   // the first request, before the pretend model has said anything
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c) => chunks.push(c)).on("end", () => {
       if (req.method !== "POST") return void res.writeHead(404).end();
-      const last = JSON.parse(Buffer.concat(chunks).toString()).input.at(-1);
+      const body = Buffer.concat(chunks).toString();
+      first ||= body + JSON.stringify(req.headers);
+      const last = JSON.parse(body).input.at(-1);
       if (last?.type === "custom_tool_call_output") {
         const output = JSON.stringify(last.output);
         if (tools !== undefined) outcomes.push(output);
@@ -90,10 +95,15 @@ test("the real Codex can't touch anything with AgentX's settings", { skip: codex
     });
     await call("initialize", { clientInfo: { name: "agentx", title: "AgentX", version: "1.0" }, capabilities: { experimentalApi: false, requestAttestation: false } });
     child.stdin!.write('{"method":"initialized"}\n');
-    const started = await call("thread/start", { cwd: empty, model: "gpt-6-luna", approvalPolicy: "never", ephemeral: true });
+    const started = await call("thread/start", { cwd: empty, model: "gpt-6-luna", approvalPolicy: "never", ephemeral: true, baseInstructions: instructions() });
     assert.equal(started.activePermissionProfile?.id, "chat");
     await call("turn/start", { threadId: started.thread.id, input: [{ type: "text", text: "go", text_elements: [] }] });
     await finished;
+
+    assert.ok(first.includes("Today is ") && first.includes('"text":"go"'));
+    for (const [what, text] of [["your account name", userInfo().username], ["a folder", home], ["your home folder", homedir()], ["your time zone", Intl.DateTimeFormat().resolvedOptions().timeZone], ["this Mac's name", hostname()]]) {
+      assert.ok(!first.includes(text), `a chat sends ${what}`);
+    }
 
     assert.ok(tools, "Codex's script helper never ran, so nothing was tested");
     assert.match(tools, /tools: .*apply_patch/);

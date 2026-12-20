@@ -11,9 +11,13 @@ import { codexService, emptyFolder, type Codex, type CodexListener, type CodexSe
 import { appendToChat, stamped, type ChatEntry } from "./codexChats.ts";
 import { handle, log, notify } from "./rpc.ts";
 
-const INSTRUCTIONS = `You are ChatGPT, answering in AgentX, an app on the user's Mac. This is an ordinary chat.
+const today = (now = new Date()) => now.toLocaleDateString("en", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+
+/** What ChatGPT is told before a chat. The date is all it learns about you or this Mac. */
+export const instructions = (date = today()) => `You are ChatGPT, answering in AgentX, an app on the user's Mac. This is an ordinary chat.
+Today is ${date}. What you remember is older than that. For the latest, current, most recent or next of anything, first search the web for how things stand today, without putting a year you remember in the search.
 - Answer the question directly, in Markdown, at a length that fits it. No preamble about what you're about to do.
-- Search the web when the answer may have changed recently, and link the pages you used.
+- Link the pages you used.
 - Make a picture when the user asks for one. The app shows it, so add at most one short sentence.
 - You can't see or change anything on this Mac: no files, apps, calendar, mail, notes or commands. If the user asks for that, say that Claude can do it in AgentX.
 - If you need to ask something, ask it in your reply, never with a tool.`;
@@ -39,6 +43,8 @@ export class CodexSession implements CodexListener {
   private partial: { id: string; text: string } | undefined;
   private lastError: any;
   private saving: Promise<void> = Promise.resolve();
+  /** The date ChatGPT was last told. */
+  private toldDate = "";
   private model: string | undefined;
   private effort: string | undefined;
   private readonly service: CodexService;
@@ -63,7 +69,7 @@ export class CodexSession implements CodexListener {
     this.opened ??= (async () => {
       const codex = await this.service.hold(this);
       this.codex = codex;
-      const settings = { cwd: emptyFolder(this.home), approvalPolicy: "never", baseInstructions: INSTRUCTIONS, model: this.model ?? null };
+      const settings = { cwd: emptyFolder(this.home), approvalPolicy: "never", baseInstructions: instructions(this.toldDate = today()), model: this.model ?? null };
       const started = this.sessionId
         ? await codex.request("thread/resume", { threadId: this.sessionId, excludeTurns: true, ...settings })
         : await codex.request("thread/start", settings);
@@ -99,8 +105,11 @@ export class CodexSession implements CodexListener {
       await this.open();
       if (this.stopAsked) return this.finish({ status: "interrupted" });
       this.save({ type: "user", message: { role: "user", content: text } });
+      const input = [{ type: "text", text, text_elements: [] }];
+      // A chat left open past midnight: its instructions can't change any more, so the new date goes along.
+      if (this.toldDate !== today()) input.unshift({ type: "text", text: `(Today is now ${this.toldDate = today()}.)`, text_elements: [] });
       await this.codex!.request("turn/start", {
-        threadId: this.sessionId, input: [{ type: "text", text, text_elements: [] }], model: this.model ?? null, effort: this.effort ?? null,
+        threadId: this.sessionId, input, model: this.model ?? null, effort: this.effort ?? null,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -199,7 +208,9 @@ export class CodexSession implements CodexListener {
       case "imageGeneration": {
         const path = this.pictureFile(item);
         if (!path) {
-          this.toolResult(item.id, pictureFailure(item.failure), true);
+          const why = pictureFailure(item.failure);
+          this.toolResult(item.id, why, true);
+          this.save({ type: "system", subtype: "notice", text: why }, true);
           break;
         }
         this.toolResult(item.id, "Made the picture.");

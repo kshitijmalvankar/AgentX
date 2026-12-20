@@ -31,6 +31,11 @@ check_for_update_on_startup = false
 web_search = "live"
 project_doc_max_bytes = 0
 default_permissions = "chat"
+# Otherwise every chat tells OpenAI the chat folder's path (with your account name in it) and your time zone.
+include_environment_context = false
+include_permissions_instructions = false
+include_apps_instructions = false
+include_collaboration_mode_instructions = false
 
 [analytics]
 enabled = false
