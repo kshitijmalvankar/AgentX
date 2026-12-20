@@ -128,7 +128,7 @@ struct ChatChoiceSection: View {
         } header: {
             Text("Claude or ChatGPT")
         } footer: {
-            Text("Anything about you or your Mac goes to Claude, and so does anything AgentX isn't sure about. Pictures go to ChatGPT. Code and careful work go to Claude, or to ChatGPT while Claude's limit is used up.")
+            Text("Anything about you or your Mac goes to Claude, and so does anything AgentX isn't sure about. Pictures go to ChatGPT. Code and careful work go to Claude, unless you usually pick ChatGPT for the subject or Claude's limit is used up.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

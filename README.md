@@ -104,19 +104,29 @@ To sign in, enter your email in the email field. Google doesn't allow its sign-i
 
 Connect a ChatGPT plan in **Settings → Account** and ChatGPT answers in the same chats as Claude, with one list and one message box. It runs through [Codex](https://github.com/openai/codex), OpenAI's own program (`npm install -g @openai/codex`), with your ChatGPT sign-in. Tested on ChatGPT Go. AgentX doesn't read or automate chatgpt.com.
 
-**AgentX picks for a new chat.** While you type, the switch under the box moves to the better one and says why. You see it before you send, and a click on it is your own pick. The first rule that fits decides:
+**AgentX picks for a new chat.** While you type, the switch under the box moves to the better one and says why, and a click on it is your own pick. If you press Return before it has settled, the message waits for it, usually about a second. The first rule that fits decides:
 
 | If the question… | It goes to |
 |---|---|
 | is about you, your Mac, files, calendar, mail or Library | Claude |
 | asks for a picture | ChatGPT (Claude can't make them) |
-| is code, long writing or careful work | Claude, or ChatGPT while Claude's limit is used up |
-| is an everyday question | Claude, or ChatGPT once 80% of Claude's 5-hour limit is used |
 | isn't clear | Claude |
+| is general, while Claude's limit is used up | ChatGPT |
+| is about a subject you usually pick one for | your usual pick |
+| is code, long writing or careful work | Claude |
+| is an everyday question | Claude, or ChatGPT once 80% of Claude's 5-hour limit is used |
 
-Apple's on-device model sorts the question, so choosing uses no plan and nothing leaves your Mac for it. **Settings → Assistant** turns it off, changes who gets everyday questions, and changes the 80%.
+**The model matches the question.** A quick general question starts with Haiku, a hard one with Opus at high effort, and the rest with your usual model. The line next to the switch says so ("Quick question: Haiku 5.5"). Anything about you or your Mac keeps your usual model, and a chat that began with Haiku moves up to it when a follow-up takes more work or gets personal.
 
-**Switch in the middle of a chat** with the same switch. The other assistant gets what it missed as text: your messages and the answers, never the thinking or what tools returned. A card shows exactly that text before you send, and you can leave it out. AgentX points out when the other one is the better choice, but only you switch.
+**It learns from what you change.** AgentX can't tell how good an answer was, but it sees when you change its choice. Pick the other assistant, or a stronger or lighter model, for the same subject in two chats (cooking, code, travel…) and that's where it starts next time. Changing it back undoes it. It keeps a count for each subject on your Mac, never a question, and it can't learn to send personal questions to ChatGPT.
+
+**When Claude's limit runs out** in the middle of a chat, ChatGPT answers the question instead, if it isn't personal, ChatGPT has already seen the rest of the chat, and nothing from your screen goes along. Otherwise AgentX offers the switch and you decide.
+
+Apple's on-device model does the sorting, so choosing uses no plan and nothing leaves your Mac for it. **Settings → Assistant** turns each part off, changes who gets everyday questions, changes the 80%, and lists what it learned, with a way to forget it.
+
+`scripts/eval.sh chats` measures it on invented questions. The right one answers 207 of 210, and none of the 92 personal ones go to ChatGPT. How much work a question takes is judged right for 81 of 105, and no hard one is taken for quick.
+
+**Switch in the middle of a chat** with the same switch. The other assistant gets what it missed as text: your messages and the answers, never the thinking or what tools returned. A card shows exactly that text before you send, and you can leave it out. AgentX points out when the other one is the better choice. Apart from the limit above, only you switch.
 
 | | Claude | ChatGPT |
 |---|---|---|
@@ -338,7 +348,7 @@ scripts/eval.sh library            # how well the Library answers, with Apple's 
 ```
 
 ```bash
-scripts/eval.sh chats              # how well Chats picks Claude or ChatGPT (about two minutes)
+scripts/eval.sh chats              # how well Chats picks who answers and how strong a model (about four minutes)
 ```
 
 ## Roadmap
@@ -361,3 +371,4 @@ scripts/eval.sh chats              # how well Chats picks Claude or ChatGPT (abo
 - [ ] iPhone app: a fresh build, later. The first one was removed in December 2026; commit `9fa7acb` is the last with it
 - [x] M12: Library search by meaning as well as by words, measured with an eval
 - [x] M13: Claude and ChatGPT in one chat: AgentX picks, and you can switch midway
+- [x] M14: the model matches the question, AgentX learns from what you change, and ChatGPT takes over when Claude's limit runs out
