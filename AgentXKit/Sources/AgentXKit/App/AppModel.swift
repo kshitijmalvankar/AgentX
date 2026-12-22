@@ -355,7 +355,7 @@ public final class AppModel {
         automations.cancelActiveRuns(reason: "Stopped with Stop everything.")
         let pending = sessions.approvals
         for approval in pending { sessions.answer(approval, .deny("The user pressed Stop everything.")) }
-        let live = sessions.liveConversations
+        let live = sessions.liveOrStarting
         for c in live { await sessions.interrupt(c) }
         for c in live { await sessions.stop(c) }
         activity.record(.killSwitch, "stopped",

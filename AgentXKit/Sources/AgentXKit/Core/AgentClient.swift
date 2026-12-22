@@ -47,7 +47,7 @@ public final class AgentClient {
     @ObservationIgnored private var process: Process?
     /// Tests answer calls themselves, without an engine.
     @ObservationIgnored var standIn: (@MainActor (String, JSONValue) async throws -> JSONValue)?
-    @ObservationIgnored private var stdin: FileHandle?
+    @ObservationIgnored private var stdin: PipeWriter?
     @ObservationIgnored private var nextID = 1
     @ObservationIgnored private var pending: [Int: CheckedContinuation<JSONValue, any Error>] = [:]
     @ObservationIgnored private var readyWaiters: [CheckedContinuation<Void, Never>] = []
@@ -113,7 +113,7 @@ public final class AgentClient {
             return
         }
         self.process = process
-        self.stdin = inPipe.fileHandleForWriting
+        self.stdin = PipeWriter(inPipe.fileHandleForWriting)
         self.sidecarPID = process.processIdentifier
 
         readers = [
@@ -123,7 +123,7 @@ public final class AgentClient {
     }
 
     public func stop() {
-        stdin?.closeFile()
+        stdin?.close()
         process?.terminate()
     }
 
@@ -171,7 +171,7 @@ public final class AgentClient {
         nextID += 1
         return try await withCheckedThrowingContinuation { cont in
             pending[id] = cont
-            send(["id": .number(Double(id)), "method": .string(method), "params": params])
+            send(["id": .number(Double(id)), "method": .string(method), "params": params], request: id)
         }
     }
 
@@ -188,29 +188,20 @@ public final class AgentClient {
         }
     }
 
-    private func send(_ message: JSONValue) {
-        guard let stdin, let data = Self.encodeLine(message) else { return }
-        stdin.write(data)
+    /// Send to the engine. A request that can't be sent fails at once instead of waiting for an answer.
+    private func send(_ message: JSONValue, request id: Int? = nil) {
+        guard let stdin else {
+            if let id { fail(id, "It stopped.") }
+            return
+        }
+        stdin.write(message) { [weak self] why in
+            guard let id else { return }
+            Task { @MainActor in self?.fail(id, why) }
+        }
     }
 
-    /// One JSON line for agent-core. U+2028 and U+2029 (which emails can
-    /// contain, and JSON allows raw) are escaped so nothing reading lines can
-    /// mistake them for line ends.
-    nonisolated static func encodeLine(_ message: JSONValue) -> Data? {
-        guard let encoded = try? JSONEncoder().encode(message) else { return nil }
-        var out = Data(capacity: encoded.count + 1)
-        var i = encoded.startIndex
-        while i < encoded.endIndex {
-            if encoded[i] == 0xE2, i + 2 < encoded.endIndex, encoded[i + 1] == 0x80, encoded[i + 2] == 0xA8 || encoded[i + 2] == 0xA9 {
-                out.append(contentsOf: Array((encoded[i + 2] == 0xA8 ? "\\u2028" : "\\u2029").utf8))
-                i += 3
-            } else {
-                out.append(encoded[i])
-                i += 1
-            }
-        }
-        out.append(0x0A)
-        return out
+    private func fail(_ id: Int, _ why: String) {
+        pending.removeValue(forKey: id)?.resume(throwing: AgentError.notRunning(why))
     }
 
     // MARK: Incoming
@@ -279,16 +270,9 @@ public final class AgentClient {
             }
         }
         return Task.detached(priority: .userInitiated) { [weak self] in
-            var buffer = Data()
+            var buffer = LineBuffer()
             for await chunk in chunks {
-                buffer.append(chunk)
-                var batch: [JSONValue] = []
-                var start = buffer.startIndex
-                while let newline = buffer[start...].firstIndex(of: 0x0A) {
-                    if newline > start, let msg = try? JSONValue.parse(buffer[start..<newline]) { batch.append(msg) }
-                    start = buffer.index(after: newline)
-                }
-                buffer.removeSubrange(buffer.startIndex..<start)
+                let batch = buffer.append(chunk).compactMap { try? JSONValue.parse($0) }
                 if !batch.isEmpty { await self?.handleMessages(batch) }
             }
         }
@@ -307,14 +291,9 @@ public final class AgentClient {
             }
         }
         return Task { @MainActor in
-            var buffer = Data()
+            var buffer = LineBuffer()
             for await chunk in chunks {
-                buffer.append(chunk)
-                while let newline = buffer.firstIndex(of: 0x0A) {
-                    let line = buffer[buffer.startIndex..<newline]
-                    buffer.removeSubrange(buffer.startIndex...newline)
-                    if !line.isEmpty { onLine(Data(line)) }
-                }
+                for line in buffer.append(chunk) { onLine(line) }
             }
         }
     }

@@ -48,6 +48,8 @@ public struct TranscriptItem: Identifiable, Sendable, Equatable {
 public struct TranscriptBuilder: Sendable {
     public private(set) var items: [TranscriptItem] = []
     private var toolIndex: [String: Int] = [:]
+    /// The ids in `items`, so finding out whether one is taken doesn't go through all of them.
+    private var ids: Set<String> = []
     /// Who the message being added came from.
     private var engine: ChatEngine?
 
@@ -74,7 +76,7 @@ public struct TranscriptBuilder: Sendable {
         case "user":
             addBlocks(message["message"]?["content"], role: live ? "user-live" : "user", uuid: uuid)
         case "result":
-            items.append(TranscriptItem(id: uuid, kind: .result(RunSummary(
+            put(TranscriptItem(id: uuid, kind: .result(RunSummary(
                 isError: message["is_error"]?.bool ?? false,
                 subtype: message["subtype"]?.string ?? "success",
                 durationMs: message["duration_ms"]?.number,
@@ -83,13 +85,13 @@ public struct TranscriptBuilder: Sendable {
             ))))
             if message["is_error"]?.bool == true, let errors = message["errors"]?.array {
                 let text = errors.compactMap(\.string).joined(separator: "\n")
-                if !text.isEmpty { items.append(TranscriptItem(id: uuid + "-err", kind: .notice(text, isError: true))) }
+                if !text.isEmpty { put(TranscriptItem(id: uuid + "-err", kind: .notice(text, isError: true))) }
             }
         case "system":
             if message["subtype"]?.string == "compact_boundary" {
-                items.append(TranscriptItem(id: uuid, kind: .notice("Conversation compacted", isError: false)))
+                put(TranscriptItem(id: uuid, kind: .notice("Conversation compacted", isError: false)))
             } else if message["subtype"]?.string == "notice", let text = message["text"]?.string {
-                items.append(TranscriptItem(id: uuid, kind: .notice(text, isError: false)))
+                put(TranscriptItem(id: uuid, kind: .notice(text, isError: false)))
             }
         default:
             break
@@ -118,7 +120,7 @@ public struct TranscriptBuilder: Sendable {
     public mutating func addLocalUserText(_ text: String, to engine: ChatEngine? = nil) -> String {
         let id = UUID().uuidString
         if isAskedAgain(ScreenContext.displayText(text), to: engine) { return id }
-        items.append(TranscriptItem(id: id, kind: .user(ScreenContext.displayText(text)), engine: engine))
+        put(TranscriptItem(id: id, kind: .user(ScreenContext.displayText(text)), engine: engine))
         return id
     }
 
@@ -126,11 +128,12 @@ public struct TranscriptBuilder: Sendable {
     mutating func remove(_ id: String) {
         guard let index = items.lastIndex(where: { $0.id == id }) else { return }
         items.remove(at: index)
+        ids.remove(id)
         for (tool, i) in toolIndex where i > index { toolIndex[tool] = i - 1 }
     }
 
     public mutating func addNotice(_ text: String, isError: Bool) {
-        items.append(TranscriptItem(id: UUID().uuidString, kind: .notice(text, isError: isError)))
+        put(TranscriptItem(id: UUID().uuidString, kind: .notice(text, isError: isError)))
     }
 
     private mutating func addBlocks(_ content: JSONValue?, role: String, uuid: String) {
@@ -205,8 +208,13 @@ public struct TranscriptBuilder: Sendable {
 
     private mutating func append(_ kind: TranscriptKind, id: String) {
         // History can repeat a uuid across content splits; keep ids unique.
-        let uniqueID = items.contains(where: { $0.id == id }) ? id + "-" + UUID().uuidString.prefix(6) : id
-        items.append(TranscriptItem(id: uniqueID, kind: kind, engine: engine))
+        let uniqueID = ids.contains(id) ? id + "-" + UUID().uuidString.prefix(6) : id
+        put(TranscriptItem(id: uniqueID, kind: kind, engine: engine))
+    }
+
+    private mutating func put(_ item: TranscriptItem) {
+        items.append(item)
+        ids.insert(item.id)
     }
 
     /// Tool results can be huge (a whole file, a long log). Keep the start in

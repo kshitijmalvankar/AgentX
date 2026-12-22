@@ -146,6 +146,8 @@ public final class Conversation: Identifiable {
         return nil
     }
     public var isLive: Bool { liveHandle != nil }
+    /// The message on its way to the assistant. The next one waits for it.
+    @ObservationIgnored var sending: Task<Void, Never>?
     public var isWorking: Bool { liveState == .running || liveState == .starting || liveState == .waiting }
     public var projectName: String { (cwd as NSString).lastPathComponent }
 

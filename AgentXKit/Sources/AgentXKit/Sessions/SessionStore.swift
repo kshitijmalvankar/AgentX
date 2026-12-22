@@ -171,6 +171,9 @@ public final class SessionStore {
         conversations.values.filter(\.isLive).sorted { $0.title < $1.title }
     }
 
+    /// The running ones and those that are just starting: everything Stop Everything has to stop.
+    var liveOrStarting: [Conversation] { conversations.values.filter { $0.isLive || $0.sending != nil } }
+
     public var selectedConversation: Conversation? {
         guard let key = selectedKey else { return nil }
         return conversations[key] ?? conversation(forSessionId: key)
@@ -495,6 +498,20 @@ public final class SessionStore {
 
     @discardableResult
     func send(_ text: String, in c: Conversation, to engine: ChatEngine?, sharing shared: SharedChat?, images: [JSONValue] = [], taint: String? = nil) async -> Bool {
+        // One at a time: a second message sent while the first one starts Claude would start another on the same chat.
+        let before = c.sending
+        let mine = Task {
+            await before?.value
+            return await sendNow(text, in: c, to: engine, sharing: shared, images: images, taint: taint)
+        }
+        let sending = Task { _ = await mine.value }
+        c.sending = sending
+        let sent = await mine.value
+        if c.sending == sending { c.sending = nil }
+        return sent
+    }
+
+    private func sendNow(_ text: String, in c: Conversation, to engine: ChatEngine?, sharing shared: SharedChat?, images: [JSONValue], taint: String?) async -> Bool {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else { return true }
         let before = c.engine, switches = engine.map { $0 != before } ?? false, wasLive = c.isLive
@@ -598,6 +615,7 @@ public final class SessionStore {
     }
 
     public func interrupt(_ c: Conversation) async {
+        if c.liveHandle == nil { await c.sending?.value }   // it's starting right now
         guard let handle = c.liveHandle else { return }
         onInterrupted?(c)
         do { try await client.call("session.interrupt", ["handle": .string(handle)]) } catch { c.error = error.localizedDescription }
@@ -605,6 +623,7 @@ public final class SessionStore {
 
     /// Stop the Claude Code process for this conversation (history is kept).
     public func stop(_ c: Conversation) async {
+        await c.sending?.value   // it may be starting right now
         guard let handle = c.liveHandle else { return }
         _ = try? await client.call("session.close", ["handle": .string(handle)])
     }
