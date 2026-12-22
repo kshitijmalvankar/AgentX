@@ -13,6 +13,8 @@ final class TaskRunner {
     var weeklyUsage: @MainActor () -> Double? = { nil }
     /// A notification for you.
     var notify: @MainActor (_ title: String, _ body: String) -> Void = { _, _ in }
+    /// A task reached its end, or got stuck.
+    var onFinished: @MainActor (_ task: LongTask, _ summary: String, _ blocked: Bool) -> Void = { _, _, _ in }
     /// A line in the activity log.
     var record: @MainActor (_ action: String, _ detail: String, _ task: LongTask) -> Void = { _, _, _ in }
     /// Whether the agent engine is running, and a way to start it again.
@@ -299,6 +301,7 @@ final class TaskRunner {
             conversation(of: task)?.taskGoal = nil
             record(blocked ? "blocked" : "finished", summary, task)
             notify(blocked ? "\(name(task)) needs you" : "\(name(task)) is done", summary)
+            onFinished(task, summary, blocked)
         case .stop(let reason):
             store.update(id, now: now()) { $0.status = .stopped(reason: reason) }
             conversation(of: task)?.taskGoal = nil

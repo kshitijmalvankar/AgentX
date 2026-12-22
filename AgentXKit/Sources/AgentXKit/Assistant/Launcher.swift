@@ -108,6 +108,7 @@ final class LauncherController {
     }
 
     @ObservationIgnored private var panel: LauncherPanel?
+    var isShowing: Bool { panel?.isVisible == true }
     private var model: AppModel { AppModel.shared }
 
     var conversation: Conversation? { conversationID.flatMap { model.sessions.conversations[$0] } }
@@ -146,7 +147,7 @@ final class LauncherController {
     }
 
     func toggle() {
-        if panel?.isVisible == true { hide() } else { show() }
+        if isShowing { hide() } else { show() }
     }
 
     func show(prefill: String? = nil, anchor: Anchor = .automatic, fromSelection: Bool = false) {

@@ -203,18 +203,26 @@ public final class AppModel {
         triggers.github = github
         automations.planUsage = { [weak self] in self?.usage.usage?.highest }
         sessions.onTurnFinished = { [weak self] c, result in
+            // A long task speaks up when all of it is done, not after each turn.
+            let isTask = self?.tasks.task(forConversation: c.id)?.isOver == false
+            defer { if !isTask { self?.tellIsland(c, result: result) } }
             guard c.engine == .claude else { return }
             self?.automations.turnFinished(c, result: result)
             self?.usage.refreshSoon()
             self?.taskRunner.turnFinished(c, result: result)
             self?.takeOverIfOut(c)
         }
+        sessions.onExternalWork = { before, now in Island.shared.externalWorkChanged(from: before, to: now) }
         sessions.beforeFollowUp = { [weak self] c, text in await self?.moveUpIfNeeded(c, for: text) }
         sessions.onApprovalTimedOut = { [weak self] c in self?.automations.approvalUnanswered(c) }
         sessions.onApprovalRequested = { [weak self] request in
             NotificationManager.shared.postApproval(request)
             self?.widgetWriter?.setNeedsWrite()
             self?.taskRunner.approvalRequested(request)
+            // With AgentX in front, its card is what you're looking at.
+            guard request.automationName != nil || !NSApp.isActive else { return }
+            Island.shared.say(IslandNotice(kind: .needsYou, title: request.automationName.map { "\($0) needs your OK" } ?? "Claude needs you",
+                                           detail: request.headline, conversation: self?.sessions.conversationKey(for: request)))
         }
         sessions.onApprovalAnswered = { [weak self] request, answer in
             guard let self else { return }
@@ -244,6 +252,9 @@ public final class AppModel {
         sessions.onInterrupted = { [weak self] c in self?.taskRunner.interrupted(c) }
         taskRunner.weeklyUsage = { [weak self] in self?.usage.usage?.weekly?.fraction }
         taskRunner.notify = { title, body in NotificationManager.shared.postNotice(title: title, body: body) }
+        taskRunner.onFinished = { task, summary, blocked in
+            Island.shared.say(IslandNotice(kind: blocked ? .needsYou : .done, title: task.title, detail: summary, conversation: task.sessionId ?? task.conversationID))
+        }
         taskRunner.record = { [weak self] action, detail, task in
             self?.activity.record(.task, action, detail: detail, origin: task.title, sessionId: task.sessionId)
         }
@@ -296,6 +307,7 @@ public final class AppModel {
         LibraryStore.shared.start()
         FrontmostTracker.shared.start()
         SelectionBubble.shared.start()
+        Island.shared.start(model: self)
         AppIndex.shared.refreshIfNeeded()
         await client.start()
         await client.waitUntilReady()
@@ -643,6 +655,13 @@ public final class AppModel {
     /// The session or chat a request came from.
     func openConversation(of approval: ApprovalRequest) {
         if let key = sessions.conversationKey(for: approval) { openSession(key) }
+    }
+
+    /// The island says when Claude has finished something you aren't looking at.
+    private func tellIsland(_ c: Conversation, result: JSONValue) {
+        guard !NSApp.isActive, !LauncherController.shared.isShowing,
+              let notice = IslandNotice.finished(c.title, result: result, conversation: c.sessionId ?? c.id) else { return }
+        Island.shared.say(notice)
     }
 
     public func openSession(_ key: String) {

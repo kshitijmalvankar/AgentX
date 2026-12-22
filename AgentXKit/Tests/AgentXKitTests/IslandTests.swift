@@ -1,0 +1,152 @@
+import Foundation
+import Testing
+@testable import AgentXKit
+
+@MainActor
+@Suite("Island: settings")
+struct IslandSettingsTests {
+    @Test func keepsWhatYouChose() {
+        let scratch = ScratchDefaults("agentx-island")
+        defer { scratch.remove() }
+        var settings = IslandSettings()
+        settings.pages = [.controls, .claude, .nowPlaying]
+        settings.hiddenPages = [.claude]
+        settings.hiddenControls = [.keyboard]
+        settings.opensOnHover = false
+        settings.look = .glass
+        settings.save(to: scratch.defaults)
+        #expect(IslandSettings.load(from: scratch.defaults) == settings)
+        #expect(settings.shownPages == [.controls, .nowPlaying])
+        #expect(!settings.shows(.keyboard))
+        #expect(settings.shows(.apps))
+    }
+
+    @Test func startsWithEverythingOn() {
+        let scratch = ScratchDefaults("agentx-island")
+        defer { scratch.remove() }
+        let settings = IslandSettings.load(from: scratch.defaults)
+        #expect(settings.isOn && settings.opensOnHover)
+        #expect(settings.shownPages == IslandPage.allCases)
+    }
+
+    @Test("Settings from another version keep what's understood and fill in the rest", arguments: [
+        #"{"isOn":false}"#,
+        #"{"isOn":false,"pages":["controls","controls"],"look":"plaid","size":7,"somethingNew":true}"#,
+        #"{"isOn":false,"pages":["controls","weather"]}"#,
+    ])
+    func readsOtherVersions(json: String) throws {
+        let settings = try JSONDecoder().decode(IslandSettings.self, from: Data(json.utf8))
+        #expect(!settings.isOn)
+        #expect(settings.look == .black && settings.size == .medium)
+        #expect(settings.pages.count == 3 && Set(settings.pages) == Set(IslandPage.allCases))
+    }
+
+    @Test func theFitStaysReasonable() throws {
+        #expect(IslandSettings().extraHeight == 2)
+        let settings = try JSONDecoder().decode(IslandSettings.self, from: Data(#"{"extraHeight":500,"extraWidth":-500}"#.utf8))
+        #expect(settings.extraHeight == 12 && settings.extraWidth == -8)
+    }
+
+    @Test func aBrokenFileStartsOver() {
+        let scratch = ScratchDefaults("agentx-island")
+        defer { scratch.remove() }
+        scratch.defaults.set(Data("not json".utf8), forKey: IslandSettings.key)
+        #expect(IslandSettings.load(from: scratch.defaults) == IslandSettings())
+    }
+}
+
+@MainActor
+@Suite("Island: what it shows")
+struct IslandGlanceTests {
+    private let working = BubbleStatus(text: "2 of 4 done", tone: .working, progress: 0.5)
+
+    @Test func nothingWhenItsQuiet() {
+        #expect(IslandGlance.of(claude: .quiet, waiting: 0, isMusicPlaying: false, settings: IslandSettings()) == nil)
+        // Waiting for your plan to reset isn't work.
+        #expect(IslandGlance.of(claude: BubbleStatus(text: "Resumes 14:00"), waiting: 0, isMusicPlaying: false, settings: IslandSettings()) == nil)
+    }
+
+    @Test func whatNeedsYouComesFirst() {
+        let glance = IslandGlance.of(claude: BubbleStatus(text: "2 need you", tone: .needsYou), waiting: 2, isMusicPlaying: true, settings: IslandSettings())
+        #expect(glance == IslandGlance(left: .hand, right: .count(2)))
+        // A long task can be stuck without a request to approve.
+        #expect(IslandGlance.of(claude: BubbleStatus(tone: .needsYou), waiting: 0, isMusicPlaying: false, settings: IslandSettings())?.right == .count(1))
+    }
+
+    @Test func musicAndClaudeShareIt() {
+        #expect(IslandGlance.of(claude: working, waiting: 0, isMusicPlaying: true, settings: IslandSettings()) == IslandGlance(left: .cover, right: .working(0.5)))
+        #expect(IslandGlance.of(claude: working, waiting: 0, isMusicPlaying: false, settings: IslandSettings()) == IslandGlance(left: .claude, right: .working(0.5)))
+        #expect(IslandGlance.of(claude: .quiet, waiting: 0, isMusicPlaying: true, settings: IslandSettings()) == IslandGlance(left: .cover, right: .bars))
+    }
+
+    @Test func showsOnlyWhatYouAllow() {
+        var settings = IslandSettings()
+        settings.showsMusicWhenClosed = false
+        #expect(IslandGlance.of(claude: .quiet, waiting: 0, isMusicPlaying: true, settings: settings) == nil)
+        settings.hiddenPages = [.claude]
+        #expect(IslandGlance.of(claude: BubbleStatus(tone: .needsYou), waiting: 1, isMusicPlaying: true, settings: settings) == nil)
+    }
+
+    @Test func saysWhatClaudeFinished() throws {
+        let done = try #require(IslandNotice.finished("Fix login", result: ["is_error": false, "result": "\n\n**Fixed** the `login` bug.\nMore."], conversation: "s1"))
+        #expect(done.kind == .done && done.title == "Fix login" && done.detail == "Fixed the login bug." && done.conversation == "s1")
+        #expect(IslandNotice.finished("Fix login", result: ["is_error": true, "result": "Out of credit"], conversation: "s1")?.kind == .failed)
+        // Stopped by you: an error without words.
+        #expect(IslandNotice.finished("Fix login", result: ["is_error": true, "subtype": "error_during_execution"], conversation: "s1") == nil)
+        #expect(IslandNotice.finished("Fix login", result: [:], conversation: "s1")?.detail == "Done")
+    }
+
+    @Test func aChatWithALongTaskIsListedOnce() {
+        let task = LongTask(sessionId: "s1", conversationID: "c1", kind: .coding, cwd: "/tmp/app", title: "Build it", goal: "Build it")
+        let same = Conversation(id: "c1", sessionId: "s1", cwd: "/tmp/app", title: "Build it")
+        same.liveState = .running
+        let other = Conversation(id: "c2", sessionId: "s2", cwd: "/tmp/site", title: "Fix the header")
+        other.liveState = .waiting
+        let idle = Conversation(id: "c3", sessionId: "s3", cwd: "/tmp/site", title: "Old")
+        idle.liveState = .idle
+        let work = ClaudePage.work(tasks: [task], conversations: [same, other, idle])
+        #expect(work.map(\.id) == ["s1", "s2"])
+        #expect(work[1].detail == "site" && work[1].isWaiting)
+
+        // Claude in another app is listed after what's here, and never twice.
+        let away = ["s1", "s9"].map { ExternalWork(id: $0, title: "Away", folder: "app", session: ExternalSession(pid: 1, entrypoint: "claude-desktop", activity: .working)) }
+        let all = ClaudePage.work(tasks: [task], conversations: [same, other, idle], elsewhere: away)
+        #expect(all.map(\.id) == ["s1", "s2", "s9"])
+        #expect(all[2].detail == "In the Claude app · app" && all[2].isWorking && all[2].external?.id == "s9")
+    }
+}
+
+@Suite("Island: where it is")
+struct IslandGeometryTests {
+    private let mac = IslandGeometry(screen: CGRect(x: 0, y: 0, width: 1470, height: 956), notch: CGSize(width: 179, height: 32), hasNotch: true)
+
+    @Test func closedItCoversTheCameraAndNothingElse() {
+        #expect(mac.frame(of: mac.closedSize(isBusy: false)) == CGRect(x: 645.5, y: 924, width: 179, height: 32))
+        #expect(mac.closedSize(isBusy: true) == CGSize(width: 255, height: 32))
+        #expect(mac.hotArea(isBusy: false).contains(CGPoint(x: 735, y: 955.99)))
+        #expect(!mac.hotArea(isBusy: false).contains(CGPoint(x: 600, y: 940)))
+    }
+
+    @Test func everythingFitsItsWindow() {
+        #expect(mac.windowFrame.maxY == 956 && mac.windowFrame.midX == 735)
+        for size in IslandSettings.Size.allCases { #expect(size.width + 40 < IslandGeometry.window.width) }
+        // The page's buttons fit on both sides of the camera.
+        #expect((IslandSettings.Size.small.width - mac.notch.width) / 2 > 3 * 34 + 14)
+    }
+
+    @Test func aScreenWithoutACameraOnlyAnswersAtItsEdge() {
+        let other = IslandGeometry(screen: CGRect(x: 1470, y: 0, width: 1920, height: 1080), notch: CGSize(width: 150, height: 25), hasNotch: false)
+        #expect(other.hotArea(isBusy: false).contains(CGPoint(x: 2430, y: 1080)))
+        #expect(!other.hotArea(isBusy: false).contains(CGPoint(x: 2430, y: 1070)))   // the menu bar stays usable
+        #expect(other.hotArea(isBusy: true).contains(CGPoint(x: 2430, y: 1070)))
+    }
+
+    @Test func theOutlineStaysInside() {
+        let path = IslandShape(top: 12, bottom: 30).path(in: CGRect(x: 0, y: 0, width: 200, height: 100))
+        #expect(path.boundingRect.insetBy(dx: 0.01, dy: 0.01).minX >= -12 && path.boundingRect.maxX <= 212.01)
+        #expect(path.boundingRect.maxY <= 100.01)
+        #expect(!path.contains(CGPoint(x: 2, y: 98)) && path.contains(CGPoint(x: 100, y: 98)))
+        // While it's still tiny, the corners shrink with it.
+        #expect(IslandShape(top: 12, bottom: 30).path(in: CGRect(x: 0, y: 0, width: 40, height: 20)).boundingRect.maxY <= 20.01)
+    }
+}

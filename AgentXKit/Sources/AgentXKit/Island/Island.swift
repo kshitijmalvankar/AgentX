@@ -1,0 +1,365 @@
+import AppKit
+import Observation
+import SwiftUI
+
+/// What the closed island shows beside the camera: something on its left, something on its right.
+struct IslandGlance: Equatable {
+    enum Left: Equatable { case cover, claude, hand }
+    enum Right: Equatable { case bars, working(Double?), count(Int) }
+    var left: Left
+    var right: Right
+
+    /// What needs you comes first; then Claude at work, next to the music if there is some.
+    static func of(claude: BubbleStatus, waiting: Int, isMusicPlaying: Bool, settings: IslandSettings) -> IslandGlance? {
+        let music = isMusicPlaying && settings.showsMusicWhenClosed && settings.shownPages.contains(.nowPlaying)
+        if settings.showsClaudeWhenClosed, settings.shownPages.contains(.claude) {
+            if claude.tone == .needsYou { return IslandGlance(left: .hand, right: .count(max(1, waiting))) }
+            if claude.tone == .working { return IslandGlance(left: music ? .cover : .claude, right: .working(claude.progress)) }
+        }
+        return music ? IslandGlance(left: .cover, right: .bars) : nil
+    }
+}
+
+/// Something the closed island says for a few seconds.
+struct IslandNotice: Equatable, Identifiable {
+    enum Kind: Equatable { case needsYou, done, failed }
+    let id = UUID()
+    var kind: Kind
+    var title: String
+    var detail: String
+    /// The session or chat it's about.
+    var conversation: String?
+    /// The same, when it's in another app.
+    var external: ExternalWork?
+
+    static func == (a: IslandNotice, b: IslandNotice) -> Bool { a.id == b.id }
+
+    /// "Fix the login bug" and the first line of what Claude said. nil when you stopped it yourself.
+    static func finished(_ title: String, result: JSONValue, conversation: String) -> IslandNotice? {
+        let isError = result["is_error"]?.bool ?? false
+        let line = (result["result"]?.string ?? "").split(whereSeparator: \.isNewline).lazy
+            .map { $0.replacing(/[*`#>]+/, with: "").trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+        if isError, line == nil { return nil }
+        return IslandNotice(kind: isError ? .failed : .done, title: title, detail: line.map { String($0.prefix(140)) } ?? "Done", conversation: conversation)
+    }
+}
+
+/// The island around the camera: a window at the top of the screen that opens when you
+/// point at it. It never takes the keyboard, and lets clicks through everywhere but on itself.
+@MainActor
+@Observable
+final class Island {
+    static let shared = Island()
+
+    enum Phase: Equatable { case closed, notice(IslandNotice), open }
+
+    private(set) var phase = Phase.closed
+    private(set) var geometry = IslandGeometry(screen: .zero, notch: CGSize(width: 180, height: 32), hasNotch: true)
+    var page = IslandPage.claude {
+        didSet { if page != oldValue { defaults.set(page.rawValue, forKey: "islandPage") } }
+    }
+    var settings: IslandSettings {
+        didSet {
+            guard settings != oldValue else { return }
+            settings.save(to: defaults)
+            settingsChanged()
+        }
+    }
+    /// You're matching it to the camera in Settings: it shows its outline meanwhile.
+    var isFitting = false
+    /// How tall the open page turned out to be.
+    var openHeight: CGFloat = 190
+
+    let nowPlaying = NowPlaying()
+    let controls = SystemControls()
+    let sound = SoundMixer()
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var panel: NSPanel?
+    @ObservationIgnored private var monitors: [Any] = []
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var pending: Task<Void, Never>?
+    @ObservationIgnored private var noticeEnds: Task<Void, Never>?
+    @ObservationIgnored private var isPointerInside = false
+    @ObservationIgnored private weak var model: AppModel?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        settings = IslandSettings.load(from: defaults)
+        page = defaults.string(forKey: "islandPage").flatMap(IslandPage.init) ?? .nowPlaying
+        sound.nowPlaying = { [nowPlaying] in nowPlaying.track?.app }
+    }
+
+    // MARK: On and off
+
+    func start(model: AppModel) {
+        guard self.model == nil else { return }
+        self.model = model
+        settingsChanged()
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.place() }
+        })
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.lookAtOthers() }
+            })
+        }
+        lookAtOthers()
+    }
+
+    /// AgentX Dev hides its island while the installed AgentX shows one: there's one camera.
+    private(set) var isSteppingAside = false
+    /// Another app that puts an island there.
+    private(set) var otherIsland: String?
+
+    private static let islands = ["com.vorssaint.utils": "Vorssaint", "theboringteam.boringnotch": "boring.notch", "lo.cafe.NotchNook": "NotchNook"]
+
+    private func lookAtOthers() {
+        let running = NSWorkspace.shared.runningApplications
+        otherIsland = running.lazy.compactMap { $0.bundleIdentifier.flatMap { Self.islands[$0] } }.first
+        let installed = AppChannel.current.isDev ? running.first { $0.bundleIdentifier == "dev.agentx.AgentX" } : nil
+        let hasIsland = installed?.bundleURL.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Contents/Frameworks/\(NowPlaying.libraryName)").path) } ?? false
+        let steps = hasIsland && UserDefaults(suiteName: "dev.agentx.AgentX").map { IslandSettings.load(from: $0).isOn } == true
+        guard steps != isSteppingAside else { return }
+        isSteppingAside = steps
+        settingsChanged()
+    }
+
+    /// What it takes to show itself: its pages' helpers only run while they're used.
+    private func settingsChanged() {
+        guard model != nil else { return }
+        let isOn = settings.isOn && !isSteppingAside
+        if isOn { show() } else { hide() }
+        if isOn, settings.shownPages.contains(.nowPlaying) { nowPlaying.start() } else { nowPlaying.stop() }
+        if isOn, settings.shownPages.contains(.controls) { sound.start() } else { sound.stop() }
+        if !settings.shownPages.contains(page), let first = settings.shownPages.first { page = first }
+    }
+
+    private func show() {
+        guard let model else { return }
+        let panel = panel ?? makePanel(model)
+        self.panel = panel
+        panel.collectionBehavior = settings.showsInFullScreen
+            ? [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+            : [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
+        place()
+        panel.orderFrontRegardless()
+        guard monitors.isEmpty else { return }
+        // Where the pointer is, in other apps and in AgentX. Moves only; no keys, no clicks.
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
+        if let other = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in MainActor.assumeIsolated { self?.pointerMoved() } }) {
+            monitors.append(other)
+        }
+        if let own = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.pointerMoved() }
+            return event
+        }) { monitors.append(own) }
+    }
+
+    private func hide() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        pending?.cancel()
+        noticeEnds?.cancel()
+        phase = .closed
+        panel?.orderOut(nil)
+        panel = nil
+    }
+
+    private func place() {
+        guard let panel, let screen = IslandGeometry.screen(for: settings.display) else { return }
+        geometry = IslandGeometry(screen, fit: CGSize(width: settings.extraWidth, height: settings.extraHeight))
+        if panel.frame != geometry.windowFrame { panel.setFrame(geometry.windowFrame, display: true) }
+    }
+
+    private func makePanel(_ model: AppModel) -> NSPanel {
+        let panel = IslandPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // Over the menu bar, under the screen saver and Claude's pointer.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isReleasedWhenClosed = false
+        panel.isMovable = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        panel.contentView = IslandHostingView(rootView: IslandView(island: self).environment(model))
+        return panel
+    }
+
+    // MARK: Opening
+
+    /// The part of the screen it covers now.
+    private var area: CGRect {
+        switch phase {
+        case .closed: geometry.hotArea(isBusy: glance != nil)
+        case .notice: geometry.frame(of: IslandView.noticeSize(geometry)).insetBy(dx: 0, dy: -1)
+        case .open: geometry.frame(of: CGSize(width: settings.size.width, height: openHeight)).insetBy(dx: -10, dy: -10)
+        }
+    }
+
+    var glance: IslandGlance? {
+        guard let model else { return nil }
+        return IslandGlance.of(claude: model.claudeStatus, waiting: model.waitingForYou,
+                               isMusicPlaying: nowPlaying.track?.isPlaying == true, settings: settings)
+    }
+
+    private func pointerMoved() {
+        guard let panel else { return }
+        let pointer = NSEvent.mouseLocation
+        // Nearly every move is somewhere else on the screen: nothing to work out then.
+        let inside = geometry.windowFrame.insetBy(dx: -1, dy: -1).contains(pointer) && area.contains(pointer)
+        if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
+        guard inside != isPointerInside else { return }
+        isPointerInside = inside
+        pending?.cancel()
+        if inside {
+            guard settings.opensOnHover, phase != .open else { return }
+            // Passing over it on the way to a menu doesn't open it.
+            after(settings.hoverDelay) { self.open() }
+        } else if phase == .open {
+            closeSoon()
+        }
+    }
+
+    private func closeSoon() {
+        after(0.22) {
+            // Not in the middle of dragging a slider.
+            if NSEvent.pressedMouseButtons != 0 { self.closeSoon(); return }
+            if !self.area.contains(NSEvent.mouseLocation) { self.close() }
+        }
+    }
+
+    private func after(_ seconds: Double, _ action: @escaping @MainActor () -> Void) {
+        pending?.cancel()
+        pending = Task {
+            if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
+            if !Task.isCancelled { action() }
+        }
+    }
+
+    func open(_ wanted: IslandPage? = nil) {
+        guard !settings.shownPages.isEmpty else { return }
+        noticeEnds?.cancel()
+        controls.refresh()
+        if let wanted { page = wanted } else if settings.opensOnWhatsUp, let now = whatsUp { page = now }
+        phase = .open
+        isPointerInside = true   // so that moving away closes it, however it was opened
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
+
+    func close() {
+        guard phase == .open else { return }
+        phase = .closed
+        isPointerInside = false
+        panel?.ignoresMouseEvents = true
+    }
+
+    private var whatsUp: IslandPage? {
+        let shown = settings.shownPages
+        if shown.contains(.claude), model?.claudeStatus.tone == .needsYou { return .claude }
+        if shown.contains(.nowPlaying), nowPlaying.track?.isPlaying == true { return .nowPlaying }
+        if shown.contains(.claude), model?.claudeStatus.tone == .working { return .claude }
+        return nil
+    }
+
+    // MARK: Speaking up
+
+    @ObservationIgnored private var checks: [String: Task<Void, Never>] = [:]
+    /// The apps they run in, looked up while they run: a session that has quit can't say.
+    @ObservationIgnored private var hosts: [String: pid_t] = [:]
+
+    /// Claude started, finished or got stuck in another app. Between two steps it can look
+    /// idle for a moment, so "finished" waits to see whether it stays that way.
+    func externalWorkChanged(from before: [ExternalWork], to now: [ExternalWork]) {
+        for work in now {
+            checks.removeValue(forKey: work.id)?.cancel()
+            if hosts[work.id] == nil { hosts[work.id] = SessionRegistry.hostApp(of: work.session.pid)?.processIdentifier }
+            if work.isWaiting, before.first(where: { $0.id == work.id })?.isWaiting != true {
+                sayUnlessInFront(IslandNotice(kind: .needsYou, title: work.title, detail: "Needs you in \(work.session.appName)", external: work), work)
+            }
+        }
+        for work in before where !now.contains(where: { $0.id == work.id }) {
+            checks[work.id] = Task {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                checks[work.id] = nil
+                sayUnlessInFront(IslandNotice(kind: .done, title: work.title, detail: "Finished in \(work.session.appName)", external: work), work)
+            }
+        }
+    }
+
+    /// You can see it yourself while you're in that app.
+    private func sayUnlessInFront(_ notice: IslandNotice, _ work: ExternalWork) {
+        let host = hosts.removeValue(forKey: work.id) ?? SessionRegistry.hostApp(of: work.session.pid)?.processIdentifier
+        guard host == nil || NSWorkspace.shared.frontmostApplication?.processIdentifier != host else { return }
+        say(notice)
+    }
+
+    func say(_ notice: IslandNotice) {
+        guard settings.isOn, settings.speaksUp, settings.shownPages.contains(.claude), panel != nil, phase != .open else { return }
+        phase = .notice(notice)
+        noticeEnds?.cancel()
+        noticeEnds = Task {
+            try? await Task.sleep(for: .seconds(notice.kind == .needsYou ? 6 : 4))
+            if !Task.isCancelled, phase == .notice(notice) { phase = .closed }
+        }
+    }
+
+    /// A click on what it said: go there.
+    func follow(_ notice: IslandNotice) {
+        noticeEnds?.cancel()
+        phase = .closed
+        if let work = notice.external { model?.openExternal(work); return }
+        if let key = notice.conversation { model?.openSession(key) }
+        model?.showMainWindow()
+    }
+
+    /// Leave the island and show something in AgentX.
+    func leave(_ action: (AppModel) -> Void) {
+        guard let model else { return }
+        close()
+        action(model)
+        model.showMainWindow()
+    }
+}
+
+/// Never the key window: what you type stays in the app you're in.
+private final class IslandPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Its buttons work with the first click, though another app is in front.
+private final class IslandHostingView<Content: View>: NSHostingView<Content> {
+    required init(rootView: Content) {
+        super.init(rootView: rootView)
+        sizingOptions = []
+        safeAreaRegions = []
+    }
+    required init?(coder: NSCoder) { nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+extension AppModel {
+    /// All of Claude's work at once: sessions, chats and automations here, and Claude Code in other apps.
+    var claudeStatus: BubbleStatus {
+        let conversations = sessions.liveOrStarting, elsewhere = sessions.externalWork
+        return .conversations(waiting: waitingForYou, working: conversations.count { $0.isWorking || $0.sending != nil } + elsewhere.count { !$0.isWaiting },
+                              tasks: tasks.active)
+    }
+
+    var waitingForYou: Int { sessions.approvals.count + sessions.externalWork.count(where: \.isWaiting) }
+
+    /// Bring up the app a session runs in, or the session here when that app can't be found.
+    func openExternal(_ work: ExternalWork) {
+        if let app = SessionRegistry.hostApp(of: work.session.pid), app != .current, let url = app.bundleURL {
+            // Not activate(): macOS ignores that from an app that isn't in front itself.
+            NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        } else {
+            openSession(work.id)
+            showMainWindow()
+        }
+    }
+}

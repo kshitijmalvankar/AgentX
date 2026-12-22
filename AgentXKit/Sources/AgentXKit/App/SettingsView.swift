@@ -1,18 +1,32 @@
 import KeyboardShortcuts
 import SwiftUI
 
+/// The tabs that something else in AgentX opens.
+enum SettingsTab: String, Hashable {
+    case general, account, assistant, island, phone, memory, library, security, activity, diagnostics
+
+    @MainActor @Observable final class Selection { var tab = SettingsTab.general }
+    @MainActor static let selection = Selection()
+
+    /// Show this tab, now or when Settings opens.
+    @MainActor static func open(_ tab: SettingsTab) { selection.tab = tab }
+}
+
 struct SettingsView: View {
+    @Bindable private var selection = SettingsTab.selection
+
     var body: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") { GeneralSettings() }
-            Tab("Account", systemImage: "person.crop.circle") { AccountSettings() }
-            Tab("Assistant", systemImage: "sparkles") { AssistantSettings() }
-            Tab("Phone", systemImage: "iphone") { PhoneSettings() }
-            Tab("Memory", systemImage: "brain") { MemorySettingsView() }
-            Tab("Library", systemImage: "books.vertical") { LibrarySettingsView() }
-            Tab("Security", systemImage: "lock.shield") { SecuritySettingsView() }
-            Tab("Activity", systemImage: "list.bullet.rectangle") { ActivitySettingsView() }
-            Tab("Diagnostics", systemImage: "stethoscope") { DiagnosticsSettings() }
+        TabView(selection: $selection.tab) {
+            Tab("General", systemImage: "gearshape", value: SettingsTab.general) { GeneralSettings() }
+            Tab("Account", systemImage: "person.crop.circle", value: SettingsTab.account) { AccountSettings() }
+            Tab("Assistant", systemImage: "sparkles", value: SettingsTab.assistant) { AssistantSettings() }
+            Tab("Island", systemImage: "macbook", value: SettingsTab.island) { IslandSettingsView() }
+            Tab("Phone", systemImage: "iphone", value: SettingsTab.phone) { PhoneSettings() }
+            Tab("Memory", systemImage: "brain", value: SettingsTab.memory) { MemorySettingsView() }
+            Tab("Library", systemImage: "books.vertical", value: SettingsTab.library) { LibrarySettingsView() }
+            Tab("Security", systemImage: "lock.shield", value: SettingsTab.security) { SecuritySettingsView() }
+            Tab("Activity", systemImage: "list.bullet.rectangle", value: SettingsTab.activity) { ActivitySettingsView() }
+            Tab("Diagnostics", systemImage: "stethoscope", value: SettingsTab.diagnostics) { DiagnosticsSettings() }
         }
         .frame(width: 760, height: 580)
     }
