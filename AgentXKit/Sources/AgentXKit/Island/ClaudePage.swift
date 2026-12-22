@@ -40,15 +40,23 @@ struct ClaudePage: View {
     }
 
     var body: some View {
-        let approvals = model.sessions.approvals, work = Self.work(tasks: model.tasks.active, conversations: model.sessions.liveOrStarting, elsewhere: model.sessions.externalWork)
+        let approvals = model.sessions.approvals, finished = island.shownFinished(model), work = Self.work(tasks: model.tasks.active, conversations: model.sessions.liveOrStarting, elsewhere: model.sessions.externalWork)
         VStack(alignment: .leading, spacing: 14) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(approvals) { approval in
-                        QuickApproval(approval: approval, open: { answer in island.leave { $0.openConversation(of: answer) } })
-                            .padding(12)
-                            .background(.orange.opacity(0.14), in: .rect(cornerRadius: 16, style: .continuous))
+                        if approval.isQuestion, island.settings.answersHere {
+                            QuestionCard(approval: approval, isOnIsland: true) { answer in
+                                model.sessions.answer(approval, answer)
+                                island.doneTyping()
+                            }
+                        } else {
+                            QuickApproval(approval: approval, open: { answer in island.leave { $0.openConversation(of: answer) } })
+                                .padding(12)
+                                .background(.orange.opacity(0.14), in: .rect(cornerRadius: 16, style: .continuous))
+                        }
                     }
+                    ForEach(finished) { FinishedCard(island: island, work: $0) }
                     ForEach(work) { item in
                         WorkRow(item: item) {
                             if let work = item.external {
@@ -59,14 +67,14 @@ struct ClaudePage: View {
                             }
                         }
                     }
-                    if approvals.isEmpty, work.isEmpty {
+                    if approvals.isEmpty, work.isEmpty, finished.isEmpty {
                         EmptyPage(symbol: "sparkle", title: "All quiet", detail: "Claude isn't working on anything.")
                     }
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { listHeight = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(listHeight, 330))
+            .frame(height: min(listHeight, 380))
 
             if let usage = model.usage.usage, !usage.windows.isEmpty {
                 HStack(spacing: 18) {

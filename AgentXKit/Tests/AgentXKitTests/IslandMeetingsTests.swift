@@ -125,3 +125,139 @@ struct MeetingsTests {
         #expect(IslandGlance.of(claude: .quiet, waiting: 0, isMusicPlaying: false, files: 2, settings: settings) == nil)
     }
 }
+
+@MainActor
+@Suite("Island: answering Claude")
+struct IslandAnswerTests {
+    private func island(_ change: (inout IslandSettings) -> Void = { _ in }) -> (Island, ScratchDefaults) {
+        let scratch = ScratchDefaults("agentx-island")
+        var settings = IslandSettings()
+        change(&settings)
+        settings.save(to: scratch.defaults)
+        return (Island(defaults: scratch.defaults), scratch)
+    }
+
+    @Test func keepsAllOfWhatClaudeSaid() throws {
+        let work = try #require(FinishedWork("Fix login", result: ["is_error": false, "result": "\n**Fixed** it.\n\nMore."], conversation: "s1"))
+        #expect(work.text == "**Fixed** it.\n\nMore." && !work.isError && work.id == "s1")
+        #expect(FinishedWork("Fix login", result: ["is_error": true, "subtype": "error_during_execution"], conversation: "s1") == nil)
+        #expect(FinishedWork("Fix login", result: ["is_error": true, "result": "Out of credit"], conversation: "s1")?.isError == true)
+        #expect(FinishedWork("Fix login", result: [:], conversation: "s1")?.text == "Done")
+    }
+
+    @Test func theLastFewEachOnce() {
+        let list = ["a", "b", "c", "a", "d"].reduce(into: [FinishedWork]()) { $0 = FinishedWork.adding(FinishedWork(id: $1, title: $1, text: ""), to: $0) }
+        #expect(list.map(\.id) == ["d", "a", "c"])
+    }
+
+    @Test func opensTheNewestAndForgetsWhatYouDismiss() {
+        let (island, scratch) = island()
+        defer { scratch.remove() }
+        island.tell(FinishedWork(id: "a", title: "A", text: "1"))
+        #expect(island.answering == "a")
+        island.tell(FinishedWork(id: "b", title: "B", text: "2"))
+        #expect(island.answering == "a", "not taken away while you may be reading it")
+        island.dismiss("a")
+        #expect(island.finished.map(\.id) == ["b"] && island.answering == "b")
+    }
+
+    @Test("Seen in AgentX, it's gone from here, but not with an answer you've begun")
+    func seenIsSeen() {
+        let (island, scratch) = island()
+        defer { scratch.remove() }
+        let c = Conversation(id: "c1", sessionId: "s1", cwd: "/tmp", title: "A")
+        island.tell(FinishedWork(id: "s1", title: "A", text: "1"))
+        island.drafts["s1"] = "Yes, but"
+        island.seen(c)
+        #expect(island.finished.count == 1)
+        island.drafts["s1"] = " "
+        island.seen(c)
+        #expect(island.finished.isEmpty)
+    }
+
+    @Test func turnedOffItKeepsNothing() {
+        for change: (inout IslandSettings) -> Void in [{ $0.answersHere = false }, { $0.hiddenPages = [.claude] }] {
+            let (island, scratch) = island(change)
+            island.tell(FinishedWork(id: "a", title: "A", text: "1"))
+            #expect(island.finished.isEmpty)
+            scratch.remove()
+        }
+    }
+
+    private func app(_ scratch: ScratchDefaults) -> AppModel {
+        let dir = scratch.folder, defaults = scratch.defaults
+        return AppModel(activity: ActivityLog(fileURL: dir.appendingPathComponent("activity.jsonl")), automations: AutomationCenter(directory: dir, defaults: defaults),
+                        tasks: TaskStore(directory: dir), habits: ChatHabits(directory: dir, defaults: defaults), defaults: defaults)
+    }
+
+    @Test("An answer goes on in the same conversation; one that didn't get there comes back to the field")
+    func sends() async {
+        let (island, scratch) = island { $0.isOn = false }
+        defer { scratch.remove() }
+        let model = app(scratch), c = Conversation(id: "c1", sessionId: nil, cwd: "/tmp", title: "Colours")
+        model.sessions.insert(c)
+        island.start(model: model)
+        island.tell(FinishedWork(id: "c1", title: "Colours", text: "Which one?"))
+        #expect(island.shownFinished(model).map(\.id) == ["c1"])
+
+        struct Offline: LocalizedError { var errorDescription: String? { "Claude can't be reached." } }
+        model.client.standIn = { _, _ in throw Offline() }
+        island.drafts["c1"] = "Blue, please"
+        await island.sendAnswer(to: "c1")
+        #expect(island.drafts["c1"] == "Blue, please" && island.answerProblem["c1"] != nil && island.finished.count == 1)
+
+        var asked: [(String, JSONValue)] = []
+        model.client.standIn = { method, params in
+            asked.append((method, params))
+            return method == "session.start" ? ["handle": "h"] : [:]
+        }
+        await island.sendAnswer(to: "c1")
+        #expect(island.finished.isEmpty && island.drafts["c1"] == nil && island.answerProblem["c1"] == nil)
+        #expect(asked.contains { $0.0.hasPrefix("session.") && String(describing: $0.1).contains("Blue, please") })
+        #expect(model.sessions.conversations.count == 1, "never a second conversation")
+    }
+
+    @Test func nothingIsSentToAConversationThatsGone() async {
+        let (island, scratch) = island { $0.isOn = false }
+        defer { scratch.remove() }
+        let model = app(scratch)
+        island.start(model: model)
+        island.tell(FinishedWork(id: "gone", title: "Gone", text: "Which one?"))
+        #expect(island.shownFinished(model).isEmpty)
+        island.drafts["gone"] = "Blue"
+        await island.sendAnswer(to: "gone")
+        #expect(island.drafts["gone"] == "Blue" && island.answerProblem["gone"] != nil)
+    }
+
+    @Test("Only the chat you're looking at counts as seen, not one that's selected on another page")
+    func whatsOnScreen() {
+        let scratch = ScratchDefaults("agentx-island")
+        defer { scratch.remove() }
+        let model = app(scratch), chat = Conversation(id: "a1", kind: .assistant, sessionId: nil, cwd: "/tmp", title: "Chat"), session = Conversation(id: "c1", sessionId: nil, cwd: "/tmp", title: "Session")
+        model.sessions.insert(chat)
+        model.sessions.insert(session)
+        model.sessions.selectAssistant("a1")
+        model.sessions.selectedKey = "c1"
+        let mode = model.claudeMode
+        defer { model.claudeMode = mode }
+        model.section = nil
+        #expect(model.conversationOnScreen == nil)
+        model.section = .sessions
+        #expect(model.conversationOnScreen === session)
+        model.section = .chats
+        model.claudeMode = .mac
+        #expect(model.conversationOnScreen === chat)
+        model.claudeMode = .web
+        #expect(model.conversationOnScreen == nil)
+    }
+
+    @Test func onlyWhereAMessageCanSimplyGoOn() {
+        let c = Conversation(id: "c1", sessionId: "s1", cwd: "/tmp", title: "A")
+        #expect(AppModel.canAnswer(c))
+        c.nextEngine = .chatgpt
+        #expect(!AppModel.canAnswer(c), "what ChatGPT gets to see is shown in AgentX first")
+        c.nextEngine = nil
+        c.automationRunID = UUID()
+        #expect(!AppModel.canAnswer(c))
+    }
+}

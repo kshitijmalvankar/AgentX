@@ -222,7 +222,7 @@ public final class AppModel {
             self?.widgetWriter?.setNeedsWrite()
             self?.taskRunner.approvalRequested(request)
             // With AgentX in front, its card is what you're looking at.
-            guard request.automationName != nil || !NSApp.isActive else { return }
+            guard request.automationName != nil || !Self.isInFront else { return }
             Island.shared.say(IslandNotice(kind: .needsYou, title: request.automationName.map { "\($0) needs your OK" } ?? "Claude needs you",
                                            detail: request.headline, conversation: self?.sessions.conversationKey(for: request)))
         }
@@ -254,8 +254,10 @@ public final class AppModel {
         sessions.onInterrupted = { [weak self] c in self?.taskRunner.interrupted(c) }
         taskRunner.weeklyUsage = { [weak self] in self?.usage.usage?.weekly?.fraction }
         taskRunner.notify = { title, body in NotificationManager.shared.postNotice(title: title, body: body) }
-        taskRunner.onFinished = { task, summary, blocked in
-            Island.shared.say(IslandNotice(kind: blocked ? .needsYou : .done, title: task.title, detail: summary, conversation: task.sessionId ?? task.conversationID))
+        taskRunner.onFinished = { [weak self] task, summary, blocked in
+            let key = task.sessionId ?? task.conversationID
+            if let c = self?.conversation(key), Self.canAnswer(c) { Island.shared.tell(FinishedWork(id: key, title: task.title, text: summary)) }
+            Island.shared.say(IslandNotice(kind: blocked ? .needsYou : .done, title: task.title, detail: summary, conversation: key))
         }
         taskRunner.record = { [weak self] action, detail, task in
             self?.activity.record(.task, action, detail: detail, origin: task.title, sessionId: task.sessionId)
@@ -575,6 +577,18 @@ public final class AppModel {
         macHandoff = MacHandoff(text: text, taint: "text carried over from claude.ai")
     }
 
+    /// Whether AgentX is the app in front. `NSApp.isActive` is also true while you type in the island or the launcher over another app.
+    static var isInFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier }
+
+    /// The conversation AgentX's window is showing, if it shows one.
+    var conversationOnScreen: Conversation? {
+        switch section {
+        case .sessions: sessions.selectedConversation
+        case .chats where claudeMode == .mac: sessions.selectedAssistantConversation
+        default: nil
+        }
+    }
+
     /// A new chat with these files attached. You say what it's about.
     func newChat(about files: [URL]) {
         section = .chats
@@ -669,13 +683,15 @@ public final class AppModel {
 
     /// The island says when Claude has finished something you aren't looking at.
     private func tellIsland(_ c: Conversation, result: JSONValue) {
-        guard !NSApp.isActive, !LauncherController.shared.isShowing,
+        guard !Self.isInFront, !LauncherController.shared.isShowing,
               let notice = IslandNotice.finished(c.title, result: result, conversation: c.sessionId ?? c.id) else { return }
+        if Self.canAnswer(c), let work = FinishedWork(c.title, result: result, conversation: c.sessionId ?? c.id) { Island.shared.tell(work) }
         Island.shared.say(notice)
     }
 
     public func openSession(_ key: String) {
-        let c = sessions.conversations[key] ?? sessions.conversation(forSessionId: key)
+        let c = conversation(key)
+        if let c { Island.shared.seen(c) }
         if c?.kind == .assistant || sessions.summary(key)?.isAssistant == true {
             section = .chats
             claudeMode = .mac

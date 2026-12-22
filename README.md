@@ -105,10 +105,12 @@ Claude counts wherever it works on this Mac: in AgentX, in the Claude app, in a 
 | Page | What's on it |
 |---|---|
 | **Now Playing** | Whatever plays on this Mac, in any app or browser: cover, title, a bar you can drag, play, pause, skip |
-| **Claude** | What needs your OK (with Allow and Deny when all of the request fits), what's running and how far along it is, your plan's limits, and buttons to ask, start a chat or a session, or stop everything. |
+| **Claude** | What needs your OK (with Allow and Deny when all of the request fits), what's running and how far along it is, your plan's limits, and buttons to ask, start a chat or a session, or stop everything. **You can answer Claude right here** |
 | **Calendar** | Your next meeting, how long until it starts, a **Join** button if it's a video call, and the rest of the next day |
 | **Files** | A shelf for files you're moving around |
 | **Sound and Display** | Brightness of the screen and the keyboard, the volume, where sound plays, and **a volume and an output for each app** |
+
+**Answering Claude.** When a session or chat finishes while you're in another app, what Claude said stays on the Claude page with a field under it. Type your answer, or press the microphone and say it: the words go into the field, so you can read them before you send. Claude's questions can be answered there too. It goes on in the same conversation. While you type, the island stays open and the app you were in stays in front; Esc or a click elsewhere closes it, and what you'd written is still there next time. Claude's work in other apps can only be answered in those apps.
 
 **The file shelf.** Drag files up to the camera and the island opens with two places to drop them. **Keep here** puts them on the shelf until you drag them out again, one at a time or all together. **Ask Claude** starts a new chat with them attached. The shelf only remembers where your files are, so they stay in their folder, and a file you take off the shelf isn't deleted. Dragging one to a folder on the same disk moves it, as in Finder; hold ⌥ to copy. Pictures from a web page, mail attachments and fresh screenshots have no lasting place of their own, so the shelf keeps a copy of those.
 
@@ -489,4 +491,4 @@ scripts/eval.sh chats              # how well Chats picks who answers and how st
 - [x] M13: Claude and ChatGPT in one chat: AgentX picks, and you can switch midway
 - [x] M14: the model matches the question, AgentX learns from what you change, and ChatGPT takes over when Claude's limit runs out
 - [x] M15: a home screen of floating bubbles, and an island around the camera with what's playing, Claude, brightness and each app's sound
-- [x] M16: in the island, keep files at hand, and join your next meeting
+- [x] M16: in the island, answer Claude, keep files at hand, and join your next meeting

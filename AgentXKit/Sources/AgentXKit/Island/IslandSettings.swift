@@ -61,6 +61,8 @@ struct IslandSettings: Codable, Equatable, Sendable {
     var showsClaudeWhenClosed = true
     /// It grows for a moment when Claude finishes or needs you.
     var speaksUp = true
+    /// What Claude finished stays on its page for you to answer.
+    var answersHere = true
     /// Minutes before a meeting that the countdown beside the camera begins; 0 for none.
     var meetingLead = 10
     /// It grows for a moment, with a Join button, just before a meeting starts.
@@ -100,6 +102,7 @@ struct IslandSettings: Codable, Equatable, Sendable {
         read(.showsClaudeWhenClosed, \.showsClaudeWhenClosed)
         read(.speaksUp, \.speaksUp)
         read(.opensOnWhatsUp, \.opensOnWhatsUp)
+        read(.answersHere, \.answersHere)
         read(.meetingLead, \.meetingLead)
         meetingLead = min(60, max(0, meetingLead))
         read(.announcesMeetings, \.announcesMeetings)

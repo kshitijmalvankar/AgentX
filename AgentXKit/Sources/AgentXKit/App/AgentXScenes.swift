@@ -164,6 +164,7 @@ struct RootView: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+            .onChange(of: model.conversationOnScreen?.id) { Island.shared.lookedAtAgentX() }
             .onChange(of: model.section) { old, new in
                 if let new { stage.open(bubble(new, frames, window.size), reduceMotion: reduceMotion) }
                 else if let old { stage.close(bubble(old, frames, window.size), reduceMotion: reduceMotion) }

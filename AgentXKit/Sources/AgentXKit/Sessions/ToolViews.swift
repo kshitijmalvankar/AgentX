@@ -4,10 +4,12 @@ import SwiftUI
 /// Claude's reply text, rendered as Markdown.
 struct MarkdownText: View {
     let text: String
+    /// Smaller where there's little room.
+    var size: CGFloat?
 
     var body: some View {
         Markdown(text)
-            .markdownTheme(.agentX)
+            .markdownTheme(size.map { size in Theme.agentX.text { ForegroundColor(.primary); FontSize(size) } } ?? .agentX)
             .outsideContent()
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -554,9 +556,23 @@ struct ClaudeQuestion: Identifiable, Equatable {
     }
 }
 
+private struct QuestionBackground: ViewModifier {
+    let isOnIsland: Bool
+
+    func body(content: Content) -> some View {
+        if isOnIsland {
+            content.font(.system(size: 12.5)).padding(12).background(.purple.opacity(0.22), in: .rect(cornerRadius: 16, style: .continuous))
+        } else {
+            content.padding(14).glassEffect(.regular.tint(.purple.opacity(0.12)), in: .agentCard)
+        }
+    }
+}
+
 /// Claude's questions as a card you answer, not a permission to allow.
-private struct QuestionCard: View {
+struct QuestionCard: View {
     let approval: ApprovalRequest
+    /// Smaller, and without glass, on the island's black.
+    var isOnIsland = false
     let answer: (ApprovalAnswer) -> Void
     @State private var picks: [String: [String]] = [:]
     @State private var other: [String: String] = [:]
@@ -600,8 +616,7 @@ private struct QuestionCard: View {
                     .disabled(!complete)
             }
         }
-        .padding(14)
-        .glassEffect(.regular.tint(.purple.opacity(0.12)), in: .agentCard)
+        .modifier(QuestionBackground(isOnIsland: isOnIsland))
     }
 
     private func optionRow(_ option: ClaudeQuestion.Option, in q: ClaudeQuestion) -> some View {

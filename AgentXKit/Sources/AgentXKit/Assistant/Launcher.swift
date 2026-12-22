@@ -329,6 +329,7 @@ final class LauncherController {
 
     private func startListening() async {
         SpeechOutput.shared.stop()
+        Island.shared.stopListening()   // one microphone
         if panel?.isVisible != true { show() }
         listening = true
         if await !VoiceInput.shared.start() {

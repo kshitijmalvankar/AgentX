@@ -44,15 +44,20 @@ struct IslandNotice: Equatable, Identifiable {
     /// "Fix the login bug" and the first line of what Claude said. nil when you stopped it yourself.
     static func finished(_ title: String, result: JSONValue, conversation: String) -> IslandNotice? {
         let isError = result["is_error"]?.bool ?? false
-        let line = (result["result"]?.string ?? "").split(whereSeparator: \.isNewline).lazy
-            .map { $0.replacing(/[*`#>]+/, with: "").trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+        let line = firstLine(of: result["result"]?.string ?? "")
         if isError, line == nil { return nil }
-        return IslandNotice(kind: isError ? .failed : .done, title: title, detail: line.map { String($0.prefix(140)) } ?? "Done", conversation: conversation)
+        return IslandNotice(kind: isError ? .failed : .done, title: title, detail: line ?? "Done", conversation: conversation)
+    }
+
+    /// Without Markdown's signs.
+    static func firstLine(of text: String) -> String? {
+        text.split(whereSeparator: \.isNewline).lazy.map { $0.replacing(/[*`#>]+/, with: "").trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }.map { String($0.prefix(140)) }
     }
 }
 
 /// The island around the camera: a window at the top of the screen that opens when you
-/// point at it. It never takes the keyboard, and lets clicks through everywhere but on itself.
+/// point at it. It takes the keyboard only while you type in it, and lets clicks through everywhere but on itself.
 @MainActor
 @Observable
 final class Island {
@@ -84,7 +89,7 @@ final class Island {
     let meetings = Meetings()
 
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private var panel: NSPanel?
+    @ObservationIgnored private var panel: IslandPanel?
     @ObservationIgnored private var monitors: [Any] = []
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var pending: Task<Void, Never>?
@@ -97,6 +102,17 @@ final class Island {
     @ObservationIgnored var isDraggingOut = false
     @ObservationIgnored private var dragCount = NSPasteboard(name: .drag).changeCount
 
+    /// What Claude finished while you were elsewhere, newest first.
+    private(set) var finished: [FinishedWork] = []
+    /// The one that's opened up, to read and answer.
+    var answering: String?
+    /// Answers you've begun, by conversation. They stay when the island closes.
+    var drafts: [String: String] = [:]
+    private(set) var answerProblem: [String: String] = [:]
+    /// Since when AgentX is the app in front.
+    @ObservationIgnored private var inFrontSince: Date?
+    /// The conversation you're saying an answer to.
+    private(set) var listeningFor: String?
     @ObservationIgnored private weak var model: AppModel?
 
     init(defaults: UserDefaults = .standard) {
@@ -121,6 +137,13 @@ final class Island {
                 MainActor.assumeIsolated { self?.lookAtOthers() }
             })
         }
+        // Back in AgentX, with that conversation on screen: you've seen it. (Typing in a panel of ours makes
+        // AgentX "active" too, but not the app in front.)
+        if AppModel.isInFront { inFrontSince = .now }
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let app = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            MainActor.assumeIsolated { self?.cameToFront(app == ProcessInfo.processInfo.processIdentifier) }
+        })
         meetings.onStarting = { [weak self] in self?.announce($0) }
         lookAtOthers()
     }
@@ -153,6 +176,7 @@ final class Island {
         meetings.lead = settings.meetingLead
         if isOn, settings.shownPages.contains(.calendar) { meetings.start() } else { meetings.stop() }
         if isOn, settings.shownPages.contains(.shelf) { shelf.load() }
+        if !settings.answersHere || !settings.shownPages.contains(.claude) { finished = [] }
         if !settings.shownPages.contains(page), let first = settings.shownPages.first { page = first }
     }
 
@@ -186,6 +210,7 @@ final class Island {
         monitors = []
         pending?.cancel()
         noticeEnds?.cancel()
+        stopListening()
         isFileOver = false
         phase = .closed
         panel?.orderOut(nil)
@@ -198,7 +223,7 @@ final class Island {
         if panel.frame != geometry.windowFrame { panel.setFrame(geometry.windowFrame, display: true) }
     }
 
-    private func makePanel(_ model: AppModel) -> NSPanel {
+    private func makePanel(_ model: AppModel) -> IslandPanel {
         let panel = IslandPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         // Over the menu bar, under the screen saver and Claude's pointer.
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
@@ -210,6 +235,9 @@ final class Island {
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.lostKeyboard = { [weak self] in self?.lostKeyboard() }
+        panel.cancelled = { [weak self] in self?.close() }
         panel.contentView = IslandHostingView(rootView: IslandView(island: self).environment(model))
         return panel
     }
@@ -274,6 +302,8 @@ final class Island {
         after(0.22) {
             // Not in the middle of dragging a slider. A file you carry elsewhere is another matter: it's in the way then.
             if NSEvent.pressedMouseButtons != 0, !self.isFileOver, !self.isDraggingOut { self.closeSoon(); return }
+            // Not while you're answering either: that ends with a click somewhere else, or Esc.
+            if self.panel?.isKeyWindow == true || self.listeningFor != nil { return }
             if !self.area.contains(NSEvent.mouseLocation) { self.close() }
         }
     }
@@ -292,21 +322,25 @@ final class Island {
         controls.refresh()
         if case .notice(let notice) = phase, wanted == nil, let about = page(for: notice) { page = about } else if let wanted { page = wanted } else if settings.opensOnWhatsUp, let now = whatsUp { page = now }
         phase = .open
+        panel?.takesKeyboard = true
         isPointerInside = true   // so that moving away closes it, however it was opened
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
 
     func close() {
         guard phase == .open else { return }
+        stopListening()
         phase = .closed
         isPointerInside = false
         isFileOver = false
         panel?.ignoresMouseEvents = true
+        panel?.giveKeyboardBack()
     }
 
     /// What a notice was about, when it has a place in the island.
     private func page(for notice: IslandNotice) -> IslandPage? {
         if notice.meeting != nil { return .calendar }
+        if let key = notice.conversation, finished.contains(where: { $0.id == key }) { answering = key }
         return settings.shownPages.contains(.claude) ? .claude : nil
     }
 
@@ -314,6 +348,8 @@ final class Island {
         let shown = settings.shownPages
         if shown.contains(.claude), model?.claudeStatus.tone == .needsYou { return .claude }
         if shown.contains(.calendar), settings.meetingLead > 0, meetings.soon != nil { return .calendar }
+        // Something it finished while you were away, for a few minutes.
+        if shown.contains(.claude), let last = finished.first, last.date.timeIntervalSinceNow > -300 { return .claude }
         if shown.contains(.nowPlaying), nowPlaying.track?.isPlaying == true { return .nowPlaying }
         if shown.contains(.claude), model?.claudeStatus.tone == .working { return .claude }
         return nil
@@ -375,6 +411,125 @@ final class Island {
         NSWorkspace.shared.open(call.url)
     }
 
+    // MARK: Answering Claude
+
+    /// Claude finished in a conversation you aren't looking at.
+    func tell(_ work: FinishedWork) {
+        guard settings.answersHere, settings.shownPages.contains(.claude) else { return }
+        finished = FinishedWork.adding(work, to: finished)
+        if finished.count == 1 || answering == nil { answering = work.id }
+    }
+
+    /// The ones to show: not while Claude is at it again, and not once it's gone.
+    func shownFinished(_ model: AppModel) -> [FinishedWork] {
+        finished.filter { work in model.conversation(work.id).map { !$0.isWorking && $0.sending == nil } ?? false }
+    }
+
+    func dismiss(_ key: String) {
+        finished.removeAll { $0.id == key }
+        drafts[key] = nil
+        answerProblem[key] = nil
+        if answering == key { answering = finished.first?.id }
+    }
+
+    /// You opened it in AgentX. An answer you've begun here isn't thrown away for that.
+    func seen(_ c: Conversation) {
+        for key in Set([c.id, c.sessionId].compactMap(\.self)) where drafts[key]?.isBlank != false && finished.contains(where: { $0.id == key }) { dismiss(key) }
+    }
+
+    /// What's on screen in AgentX, once it has been in front for a second: clicking past it isn't reading.
+    func lookedAtAgentX() {
+        guard let inFrontSince, inFrontSince.timeIntervalSinceNow < -0.9, let c = model?.conversationOnScreen else { return }
+        seen(c)
+    }
+
+    private func cameToFront(_ isAgentX: Bool) {
+        guard isAgentX else {
+            lookedAtAgentX()
+            inFrontSince = nil
+            return
+        }
+        inFrontSince = .now
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            lookedAtAgentX()
+        }
+    }
+
+    /// For a field that gets the cursor without a click. (A click on one does this by itself.)
+    func takeKeyboard() {
+        guard phase == .open, let panel, !panel.isKeyWindow else { return }
+        panel.makeKey()
+    }
+
+    /// The answer is on its way: what you type goes to the app you were in again.
+    func doneTyping() {
+        panel?.giveKeyboardBack()
+        panel?.takesKeyboard = phase == .open
+    }
+
+    /// You clicked somewhere else while typing here.
+    private func lostKeyboard() {
+        guard phase == .open, listeningFor == nil, !area.contains(NSEvent.mouseLocation) else { return }
+        close()
+    }
+
+    /// What you've written so far and what's heard now.
+    func heard(_ key: String) -> String {
+        [drafts[key] ?? "", listeningFor == key ? VoiceInput.shared.text : ""].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    func toggleListening(for key: String) async {
+        if listeningFor == key { return await finishListening() }
+        stopListening()
+        SpeechOutput.shared.stop()
+        answerProblem[key] = nil
+        listeningFor = key
+        if await !VoiceInput.shared.start(), listeningFor == key {
+            listeningFor = nil
+            answerProblem[key] = VoiceInput.shared.error
+        } else if listeningFor != key {
+            VoiceInput.shared.cancel()   // closed while macOS was still asking
+        }
+    }
+
+    /// The words go into the field, for you to read before they're sent.
+    private func finishListening() async {
+        guard let key = listeningFor else { return }
+        _ = await VoiceInput.shared.stop()
+        guard listeningFor == key else { return }
+        drafts[key] = heard(key)
+        listeningFor = nil
+    }
+
+    /// Stops right away and keeps what was heard.
+    func stopListening() {
+        guard let key = listeningFor else { return }
+        drafts[key] = heard(key)
+        listeningFor = nil
+        VoiceInput.shared.cancel()
+    }
+
+    func sendAnswer(to key: String) async {
+        await finishListening()
+        guard let model, let text = drafts[key], !text.isBlank else { return }
+        guard let c = model.conversation(key), AppModel.canAnswer(c) else {
+            answerProblem[key] = "This one has to be answered in AgentX."
+            return
+        }
+        answerProblem[key] = nil
+        drafts[key] = nil
+        doneTyping()
+        await model.sessions.send(text, in: c)
+        if let problem = c.error {
+            answerProblem[key] = problem
+            if drafts[key] == nil { drafts[key] = text }
+        } else {
+            finished.removeAll { $0.id == key }
+            if answering == key { answering = finished.first?.id }
+        }
+    }
+
     // MARK: Speaking up
 
     @ObservationIgnored private var checks: [String: Task<Void, Never>] = [:]
@@ -423,8 +578,8 @@ final class Island {
     /// A click on what it said: go there.
     func follow(_ notice: IslandNotice) {
         noticeEnds?.cancel()
-        // What can be joined here opens here.
-        if notice.meeting != nil { open(); return }
+        // What can be answered or joined here opens here.
+        if notice.meeting != nil || notice.conversation.map({ key in finished.contains { $0.id == key } }) == true { open(); return }
         phase = .closed
         if let work = notice.external { model?.openExternal(work); return }
         if let key = notice.conversation { model?.openSession(key) }
@@ -440,10 +595,28 @@ final class Island {
     }
 }
 
-/// Never the key window: what you type stays in the app you're in.
+/// What you type stays in the app you're in, until you click into a field here (that's `becomesKeyOnlyIfNeeded`).
+/// AgentX itself stays in the background then too.
 private final class IslandPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    var takesKeyboard = false
+    var lostKeyboard: () -> Void = {}
+    var cancelled: () -> Void = {}
+    override var canBecomeKey: Bool { takesKeyboard }
     override var canBecomeMain: Bool { false }
+    override func cancelOperation(_ sender: Any?) { cancelled() }
+
+    override func resignKey() {
+        super.resignKey()
+        lostKeyboard()
+    }
+
+    /// Back to the window you came from: macOS picks that one when this one goes, so it goes for a moment.
+    func giveKeyboardBack() {
+        takesKeyboard = false
+        guard isKeyWindow else { return }
+        orderOut(nil)
+        orderFrontRegardless()
+    }
 }
 
 /// Its buttons work with the first click, though another app is in front.
@@ -455,6 +628,8 @@ private final class IslandHostingView<Content: View>: NSHostingView<Content> {
     }
     required init?(coder: NSCoder) { nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// Only its text fields take the keyboard, not its buttons.
+    override var needsPanelToBecomeKey: Bool { false }
 }
 
 extension AppModel {

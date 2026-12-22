@@ -12,6 +12,7 @@ struct IslandSettingsTests {
         settings.pages = [.controls, .claude, .nowPlaying, .shelf, .calendar]
         settings.meetingLead = 30
         settings.clearsAfterDragging = false
+        settings.answersHere = false
         settings.hiddenPages = [.claude]
         settings.hiddenControls = [.keyboard]
         settings.opensOnHover = false

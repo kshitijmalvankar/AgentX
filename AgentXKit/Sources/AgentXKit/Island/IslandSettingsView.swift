@@ -66,6 +66,11 @@ struct IslandSettingsView: View {
                     Toggle("Grow for a moment when Claude finishes or needs you", isOn: $island.settings.speaksUp)
                     Toggle("Grow for a moment when a meeting is about to start", isOn: $island.settings.announcesMeetings)
                 }
+                Section("Claude") {
+                    Toggle("Answer Claude in the island", isOn: $island.settings.answersHere)
+                    Text("What Claude finished and what it asks stays on its page until you answer or dismiss it. Type or speak your answer. Sessions in other apps are answered there.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Files") {
                     Picker("After you drag a file out", selection: $island.settings.clearsAfterDragging) {
                         Text("Take it off the shelf").tag(true)
