@@ -118,10 +118,14 @@ enum AppleScript {
     static func run(_ source: String, arguments: [String] = [], timeout: TimeInterval = 45) async throws -> String {
         // Get (or ask for) Automation permission from AgentX itself first.
         if let target = AutomationTarget.of(script: source) { try await AutomationAccess.ensure(target) }
-        let result = try await ProcessRunner.run("/usr/bin/osascript", ["-e", source] + arguments, timeout: timeout)
+        let result = try await ProcessRunner.run("/usr/bin/osascript", command(source, arguments), timeout: timeout)
         guard result.status == 0 else { throw ToolError(explain(result.stderr)) }
         return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// osascript's own arguments. Everything after `--` is a value for the script: without it, a value of
+    /// "-e" (a note's title, say) made osascript run the next one as more script, shell commands included.
+    static func command(_ source: String, _ arguments: [String]) -> [String] { ["-e", source, "--"] + arguments }
 
     /// Turn osascript errors into something actionable.
     static func explain(_ stderr: String) -> String {

@@ -16,7 +16,9 @@ enum SystemTools {
                     .init("nameOnly", .boolean, "Match file names only, not contents.", required: false),
                     .init("limit", .integer, "Maximum results (default 20, max 100).", required: false),
                 ]) { args in
-            let query = try args.string("query")
+            // Words, never one of mdfind's own options.
+            let query = String(try args.string("query").drop { $0 == "-" })
+            guard !query.isEmpty else { throw ToolError("Say what to search for in \"query\".") }
             var arguments: [String] = []
             if let folder = args.optionalString("folder") {
                 arguments += ["-onlyin", (folder as NSString).expandingTildeInPath]

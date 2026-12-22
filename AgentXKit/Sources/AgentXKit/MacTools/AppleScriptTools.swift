@@ -95,7 +95,7 @@ enum AppleScriptTools {
                     end if
                   end tell
                 end run
-                """, arguments: [title, try args.string("body"), args.optionalString("folder") ?? ""])
+                """, arguments: [title, noteHTML(try args.string("body")), args.optionalString("folder") ?? ""])
             return "Created the note \"\(title)\"."
         },
         MacTool("messages_send", area: "Messages", summary: "Send an iMessage", risk: .ask,
@@ -116,6 +116,14 @@ enum AppleScriptTools {
             return "Sent the message to \(to)."
         },
     ]}
+
+    /// Notes reads a note's body as HTML: as is, line breaks were lost, and text with tags in it could
+    /// bring in a picture from the web.
+    static func noteHTML(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\n", with: "<br>")
+    }
 
     private static var emailParameters: [ToolParameter] {[
         .init("to", .stringList, "Recipient email addresses."),
