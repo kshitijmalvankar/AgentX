@@ -9,14 +9,15 @@ struct IslandSettingsTests {
         let scratch = ScratchDefaults("agentx-island")
         defer { scratch.remove() }
         var settings = IslandSettings()
-        settings.pages = [.controls, .claude, .nowPlaying]
+        settings.pages = [.controls, .claude, .nowPlaying, .calendar]
+        settings.meetingLead = 30
         settings.hiddenPages = [.claude]
         settings.hiddenControls = [.keyboard]
         settings.opensOnHover = false
         settings.look = .glass
         settings.save(to: scratch.defaults)
         #expect(IslandSettings.load(from: scratch.defaults) == settings)
-        #expect(settings.shownPages == [.controls, .nowPlaying])
+        #expect(settings.shownPages == [.controls, .nowPlaying, .calendar])
         #expect(!settings.shows(.keyboard))
         #expect(settings.shows(.apps))
     }
@@ -38,13 +39,14 @@ struct IslandSettingsTests {
         let settings = try JSONDecoder().decode(IslandSettings.self, from: Data(json.utf8))
         #expect(!settings.isOn)
         #expect(settings.look == .black && settings.size == .medium)
-        #expect(settings.pages.count == 3 && Set(settings.pages) == Set(IslandPage.allCases))
+        #expect(settings.pages.count == IslandPage.allCases.count && Set(settings.pages) == Set(IslandPage.allCases))
     }
 
     @Test func theFitStaysReasonable() throws {
         #expect(IslandSettings().extraHeight == 2)
         let settings = try JSONDecoder().decode(IslandSettings.self, from: Data(#"{"extraHeight":500,"extraWidth":-500}"#.utf8))
         #expect(settings.extraHeight == 12 && settings.extraWidth == -8)
+        #expect(try JSONDecoder().decode(IslandSettings.self, from: Data(#"{"meetingLead":-3}"#.utf8)).meetingLead == 0)
     }
 
     @Test func aBrokenFileStartsOver() {
@@ -130,8 +132,12 @@ struct IslandGeometryTests {
     @Test func everythingFitsItsWindow() {
         #expect(mac.windowFrame.maxY == 956 && mac.windowFrame.midX == 735)
         for size in IslandSettings.Size.allCases { #expect(size.width + 40 < IslandGeometry.window.width) }
-        // The page's buttons fit on both sides of the camera.
-        #expect((IslandSettings.Size.small.width - mac.notch.width) / 2 > 3 * 34 + 14)
+        // The buttons fit beside the camera: the pages that don't on its left go to its right, next to the two that are always there.
+        for size in IslandSettings.Size.allCases {
+            let sides = mac.buttonSides(IslandPage.allCases, width: size.width), room = (size.width - mac.notch.width) / 2 - 14
+            #expect(sides.left + sides.right == IslandPage.allCases)
+            #expect(CGFloat(sides.left.count) * 34 <= room && CGFloat(sides.right.count + 2) * 34 <= room)
+        }
     }
 
     @Test func aScreenWithoutACameraOnlyAnswersAtItsEdge() {

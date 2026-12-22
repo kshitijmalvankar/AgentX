@@ -8,7 +8,7 @@ struct IslandSettingsView: View {
         Form {
             Section {
                 Toggle("Show the island", isOn: $island.settings.isOn)
-                Text("It sits around the camera at the top of your screen and shows what's playing and what Claude is doing. Point at it to open it.")
+                Text("It sits around the camera at the top of your screen and shows what's playing, what Claude is doing and your next meeting. Point at it to open it.")
                     .font(.caption).foregroundStyle(.secondary)
                 if island.isSteppingAside {
                     Label("Hidden while the installed AgentX shows its own island.", systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
@@ -57,7 +57,13 @@ struct IslandSettingsView: View {
                 Section("While it's closed") {
                     Toggle("Show music that's playing", isOn: $island.settings.showsMusicWhenClosed)
                     Toggle("Show Claude working", isOn: $island.settings.showsClaudeWhenClosed)
+                    Picker("Count down to a meeting", selection: $island.settings.meetingLead) {
+                        ForEach([5, 10, 15, 30, 60], id: \.self) { Text("From \($0) minutes before").tag($0) }
+                        Divider()
+                        Text("Never").tag(0)
+                    }
                     Toggle("Grow for a moment when Claude finishes or needs you", isOn: $island.settings.speaksUp)
+                    Toggle("Grow for a moment when a meeting is about to start", isOn: $island.settings.announcesMeetings)
                 }
                 Section("Look") {
                     Picker("Style", selection: $island.settings.look) {

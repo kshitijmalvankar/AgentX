@@ -57,6 +57,14 @@ actor CalendarService {
         }
     }
 
+    /// Everything in that time; nothing without full access.
+    func events(from: Date, to: Date) -> [EKEvent] {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return [] }
+        return store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: nil))
+    }
+
+    func requestCalendarAccess() async { _ = try? await ensureAccess(to: .event) }
+
     /// Ask macOS for Calendar and Reminders access (only shows prompts not answered before).
     func requestAccess() async {
         for type in [EKEntityType.event, .reminder] where Self.access(to: type) == .notDetermined {
@@ -112,7 +120,7 @@ actor CalendarService {
         return agenda
     }
 
-    private static func rgb(_ color: CGColor?) -> Agenda.RGB? {
+    static func rgb(_ color: CGColor?) -> Agenda.RGB? {
         guard let c = color?.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil),
               let comps = c.components, comps.count >= 3 else { return nil }
         return Agenda.RGB(red: Double(comps[0]), green: Double(comps[1]), blue: Double(comps[2]))

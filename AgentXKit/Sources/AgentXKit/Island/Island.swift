@@ -4,17 +4,21 @@ import SwiftUI
 
 /// What the closed island shows beside the camera: something on its left, something on its right.
 struct IslandGlance: Equatable {
-    enum Left: Equatable { case cover, claude, hand }
-    enum Right: Equatable { case bars, working(Double?), count(Int) }
+    enum Left: Equatable { case cover, claude, hand, meeting }
+    enum Right: Equatable { case bars, working(Double?), count(Int), minutes(Int) }
     var left: Left
     var right: Right
 
-    /// What needs you comes first; then Claude at work, next to the music if there is some.
-    static func of(claude: BubbleStatus, waiting: Int, isMusicPlaying: Bool, settings: IslandSettings) -> IslandGlance? {
+    /// What needs you comes first, then a meeting that's about to start; then Claude at work, next to
+    /// the music if there is some.
+    static func of(claude: BubbleStatus, waiting: Int, isMusicPlaying: Bool, minutesToMeeting: Int? = nil, settings: IslandSettings) -> IslandGlance? {
         let music = isMusicPlaying && settings.showsMusicWhenClosed && settings.shownPages.contains(.nowPlaying)
         if settings.showsClaudeWhenClosed, settings.shownPages.contains(.claude) {
             if claude.tone == .needsYou { return IslandGlance(left: .hand, right: .count(max(1, waiting))) }
-            if claude.tone == .working { return IslandGlance(left: music ? .cover : .claude, right: .working(claude.progress)) }
+        }
+        if let minutesToMeeting, settings.meetingLead > 0, settings.shownPages.contains(.calendar) { return IslandGlance(left: .meeting, right: .minutes(minutesToMeeting)) }
+        if settings.showsClaudeWhenClosed, settings.shownPages.contains(.claude), claude.tone == .working {
+            return IslandGlance(left: music ? .cover : .claude, right: .working(claude.progress))
         }
         return music ? IslandGlance(left: .cover, right: .bars) : nil
     }
@@ -22,7 +26,7 @@ struct IslandGlance: Equatable {
 
 /// Something the closed island says for a few seconds.
 struct IslandNotice: Equatable, Identifiable {
-    enum Kind: Equatable { case needsYou, done, failed }
+    enum Kind: Equatable { case needsYou, done, failed, meeting }
     let id = UUID()
     var kind: Kind
     var title: String
@@ -31,6 +35,8 @@ struct IslandNotice: Equatable, Identifiable {
     var conversation: String?
     /// The same, when it's in another app.
     var external: ExternalWork?
+    /// Set when it's about a meeting that's about to start.
+    var meeting: Meeting?
 
     static func == (a: IslandNotice, b: IslandNotice) -> Bool { a.id == b.id }
 
@@ -73,6 +79,7 @@ final class Island {
     let nowPlaying = NowPlaying()
     let controls = SystemControls()
     let sound = SoundMixer()
+    let meetings = Meetings()
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var panel: NSPanel?
@@ -81,6 +88,7 @@ final class Island {
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var noticeEnds: Task<Void, Never>?
     @ObservationIgnored private var isPointerInside = false
+
     @ObservationIgnored private weak var model: AppModel?
 
     init(defaults: UserDefaults = .standard) {
@@ -104,6 +112,7 @@ final class Island {
                 MainActor.assumeIsolated { self?.lookAtOthers() }
             })
         }
+        meetings.onStarting = { [weak self] in self?.announce($0) }
         lookAtOthers()
     }
 
@@ -132,6 +141,8 @@ final class Island {
         if isOn { show() } else { hide() }
         if isOn, settings.shownPages.contains(.nowPlaying) { nowPlaying.start() } else { nowPlaying.stop() }
         if isOn, settings.shownPages.contains(.controls) { sound.start() } else { sound.stop() }
+        meetings.lead = settings.meetingLead
+        if isOn, settings.shownPages.contains(.calendar) { meetings.start() } else { meetings.stop() }
         if !settings.shownPages.contains(page), let first = settings.shownPages.first { page = first }
     }
 
@@ -202,7 +213,8 @@ final class Island {
     var glance: IslandGlance? {
         guard let model else { return nil }
         return IslandGlance.of(claude: model.claudeStatus, waiting: model.waitingForYou,
-                               isMusicPlaying: nowPlaying.track?.isPlaying == true, settings: settings)
+                               isMusicPlaying: nowPlaying.track?.isPlaying == true,
+                               minutesToMeeting: meetings.soon.map { Meetings.minutes(until: $0, at: meetings.now) }, settings: settings)
     }
 
     private func pointerMoved() {
@@ -243,7 +255,7 @@ final class Island {
         guard !settings.shownPages.isEmpty else { return }
         noticeEnds?.cancel()
         controls.refresh()
-        if let wanted { page = wanted } else if settings.opensOnWhatsUp, let now = whatsUp { page = now }
+        if case .notice(let notice) = phase, wanted == nil, let about = page(for: notice) { page = about } else if let wanted { page = wanted } else if settings.opensOnWhatsUp, let now = whatsUp { page = now }
         phase = .open
         isPointerInside = true   // so that moving away closes it, however it was opened
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -256,12 +268,34 @@ final class Island {
         panel?.ignoresMouseEvents = true
     }
 
+    /// What a notice was about, when it has a place in the island.
+    private func page(for notice: IslandNotice) -> IslandPage? {
+        if notice.meeting != nil { return .calendar }
+        return settings.shownPages.contains(.claude) ? .claude : nil
+    }
+
     private var whatsUp: IslandPage? {
         let shown = settings.shownPages
         if shown.contains(.claude), model?.claudeStatus.tone == .needsYou { return .claude }
+        if shown.contains(.calendar), settings.meetingLead > 0, meetings.soon != nil { return .calendar }
         if shown.contains(.nowPlaying), nowPlaying.track?.isPlaying == true { return .nowPlaying }
         if shown.contains(.claude), model?.claudeStatus.tone == .working { return .claude }
         return nil
+    }
+
+    // MARK: Meetings
+
+    private func announce(_ meeting: Meeting) {
+        guard settings.announcesMeetings else { return }
+        let minutes = Meetings.minutes(until: meeting, at: .now)
+        say(IslandNotice(kind: .meeting, title: meeting.title, detail: minutes == 0 ? "Starts now" : "Starts in \(minutes) minute\(minutes == 1 ? "" : "s")", meeting: meeting))
+    }
+
+    func join(_ meeting: Meeting) {
+        guard let call = meeting.call else { return }
+        noticeEnds?.cancel()
+        if phase == .open { close() } else { phase = .closed }
+        NSWorkspace.shared.open(call.url)
     }
 
     // MARK: Speaking up
@@ -298,11 +332,13 @@ final class Island {
     }
 
     func say(_ notice: IslandNotice) {
-        guard settings.isOn, settings.speaksUp, settings.shownPages.contains(.claude), panel != nil, phase != .open else { return }
+        guard settings.isOn, notice.meeting != nil || settings.speaksUp && settings.shownPages.contains(.claude), panel != nil, phase != .open else { return }
         phase = .notice(notice)
         noticeEnds?.cancel()
         noticeEnds = Task {
-            try? await Task.sleep(for: .seconds(notice.kind == .needsYou ? 6 : 4))
+            try? await Task.sleep(for: .seconds(notice.kind == .meeting ? 12 : notice.kind == .needsYou ? 6 : 4))
+            // Not under your pointer, on the way to its button.
+            while !Task.isCancelled, isPointerInside, phase == .notice(notice) { try? await Task.sleep(for: .seconds(0.5)) }
             if !Task.isCancelled, phase == .notice(notice) { phase = .closed }
         }
     }
@@ -310,6 +346,8 @@ final class Island {
     /// A click on what it said: go there.
     func follow(_ notice: IslandNotice) {
         noticeEnds?.cancel()
+        // What can be joined here opens here.
+        if notice.meeting != nil { open(); return }
         phase = .closed
         if let work = notice.external { model?.openExternal(work); return }
         if let key = notice.conversation { model?.openSession(key) }

@@ -103,5 +103,8 @@ extension Date {
 }
 
 extension String {
+    /// Nothing but spaces and line breaks.
+    var isBlank: Bool { allSatisfy(\.isWhitespace) }
+
     var abbreviatingHome: String { (self as NSString).abbreviatingWithTildeInPath }
 }

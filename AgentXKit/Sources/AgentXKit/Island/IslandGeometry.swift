@@ -46,6 +46,12 @@ struct IslandGeometry: Equatable, Sendable {
         CGSize(width: notch.width + (isBusy ? Self.wing * 2 : 0), height: notch.height)
     }
 
+    /// The pages' buttons on each side of the camera: as many as fit on its left, the rest on its right.
+    func buttonSides<Page>(_ pages: [Page], width: CGFloat) -> (left: [Page], right: [Page]) {
+        let room = (width - notch.width) / 2 - 14 - 8, fit = max(1, Int((room + 2) / 34))
+        return (Array(pages.prefix(fit)), Array(pages.dropFirst(fit)))
+    }
+
     /// The part of the screen an island of `size` covers.
     func frame(of size: CGSize) -> CGRect {
         CGRect(x: screen.midX - size.width / 2, y: screen.maxY - size.height, width: size.width, height: size.height)

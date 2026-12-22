@@ -65,7 +65,7 @@ AgentX.app (SwiftUI)  ── JSON lines over stdin/stdout ──  agent-core (No
 |---|---|
 | `AgentXKit/Sources/AgentXKit/App` | Scenes (window, menu bar, settings), dashboard, `AppModel` |
 | `AgentXKit/Sources/AgentXKit/Home` | The home screen: where the bubbles are, what they say, and how one opens into its page |
-| `AgentXKit/Sources/AgentXKit/Island` | The island around the camera: its window, its pages, what's playing, brightness, and each app's sound |
+| `AgentXKit/Sources/AgentXKit/Island` | The island around the camera: its window, its pages, what's playing, meetings, brightness, and each app's sound |
 | `NowPlayingHelper` | A small library that reads what's playing. macOS only tells its own programs, so AgentX runs it inside one of them |
 | `AgentXKit/Sources/AgentXKit/Claude` | Chats section: Mac conversations and claude.ai (web view, chat-only) |
 | `AgentXKit/Sources/AgentXKit/ChatGPT` | Your ChatGPT account, finding and checking Codex, what's shared when you switch in a chat |
@@ -98,15 +98,18 @@ The bubbles, the rings and the opening are moved by macOS itself (Core Animation
 
 ### The island
 
-A small island sits around the camera at the top of your screen, over every app. **Point at it and it opens**; move away and it closes. While all is quiet you only see the camera. When something is going on it shows a little on each side of it: the cover and moving bars for music, a ring for Claude at work, an orange hand when something needs you. When Claude finishes or needs you while you're in another app, it grows for a moment to say so, and a click takes you there.
+A small island sits around the camera at the top of your screen, over every app. **Point at it and it opens**; move away and it closes. While all is quiet you only see the camera. When something is going on it shows a little on each side of it: the cover and moving bars for music, a ring for Claude at work, an orange hand when something needs you, the minutes until your next meeting. When Claude finishes or needs you while you're in another app, or a meeting is about to start, it grows for a moment to say so.
 
 Claude counts wherever it works on this Mac: in AgentX, in the Claude app, in a terminal or in an editor. A click on something that runs in another app opens that app.
 
 | Page | What's on it |
 |---|---|
 | **Now Playing** | Whatever plays on this Mac, in any app or browser: cover, title, a bar you can drag, play, pause, skip |
-| **Claude** | What needs your OK (with Allow and Deny when all of the request fits), what's running and how far along it is, your plan's limits, and buttons to ask, start a chat or a session, or stop everything |
+| **Claude** | What needs your OK (with Allow and Deny when all of the request fits), what's running and how far along it is, your plan's limits, and buttons to ask, start a chat or a session, or stop everything. |
+| **Calendar** | Your next meeting, how long until it starts, a **Join** button if it's a video call, and the rest of the next day |
 | **Sound and Display** | Brightness of the screen and the keyboard, the volume, where sound plays, and **a volume and an output for each app** |
+
+**Your next meeting.** Press **Show My Calendar** once and macOS asks whether AgentX may read it. The countdown starts 10 minutes before (or 5, 15, 30, 60, or never). **Join** appears for links to Zoom, Google Meet, Teams, Webex, FaceTime, Slack huddles, Whereby, Jitsi, GoTo and Chime.
 
 **Each app's sound.** Drag an app's slider to make only that app quieter, or use the button next to it to choose where it plays: Chrome on your Bluetooth headphones, say, while Safari stays on the speakers. Any output macOS lists works, wired headphones too, and AgentX remembers it for the next time. If that output isn't connected, the app plays wherever the Mac does. The first change makes macOS ask whether AgentX may record system audio, because taking an app's sound is how its volume can change. AgentX only passes the sound on, and keeps nothing. If AgentX quits, every app plays as it did before.
 
@@ -483,3 +486,4 @@ scripts/eval.sh chats              # how well Chats picks who answers and how st
 - [x] M13: Claude and ChatGPT in one chat: AgentX picks, and you can switch midway
 - [x] M14: the model matches the question, AgentX learns from what you change, and ChatGPT takes over when Claude's limit runs out
 - [x] M15: a home screen of floating bubbles, and an island around the camera with what's playing, Claude, brightness and each app's sound
+- [x] M16: in the island, join your next meeting

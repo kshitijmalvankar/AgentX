@@ -3,7 +3,7 @@ import Observation
 
 /// The pages of the open island.
 enum IslandPage: String, Codable, CaseIterable, Identifiable, Sendable {
-    case nowPlaying, claude, controls
+    case nowPlaying, claude, calendar, controls
 
     var id: String { rawValue }
 
@@ -11,6 +11,7 @@ enum IslandPage: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .nowPlaying: "Now Playing"
         case .claude: "Claude"
+        case .calendar: "Calendar"
         case .controls: "Sound and Display"
         }
     }
@@ -19,6 +20,7 @@ enum IslandPage: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .nowPlaying: "music.note"
         case .claude: "sparkle"
+        case .calendar: "calendar"
         case .controls: "slider.horizontal.3"
         }
     }
@@ -57,6 +59,10 @@ struct IslandSettings: Codable, Equatable, Sendable {
     var showsClaudeWhenClosed = true
     /// It grows for a moment when Claude finishes or needs you.
     var speaksUp = true
+    /// Minutes before a meeting that the countdown beside the camera begins; 0 for none.
+    var meetingLead = 10
+    /// It grows for a moment, with a Join button, just before a meeting starts.
+    var announcesMeetings = true
     /// Open on what's going on now; otherwise on the page you used last.
     var opensOnWhatsUp = true
 
@@ -88,6 +94,9 @@ struct IslandSettings: Codable, Equatable, Sendable {
         read(.showsClaudeWhenClosed, \.showsClaudeWhenClosed)
         read(.speaksUp, \.speaksUp)
         read(.opensOnWhatsUp, \.opensOnWhatsUp)
+        read(.meetingLead, \.meetingLead)
+        meetingLead = min(60, max(0, meetingLead))
+        read(.announcesMeetings, \.announcesMeetings)
         // Every page once, whatever was saved.
         pages = pages.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         pages += IslandPage.allCases.filter { !pages.contains($0) }

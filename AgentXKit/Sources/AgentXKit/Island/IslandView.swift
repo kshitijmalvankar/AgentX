@@ -79,7 +79,7 @@ struct IslandView: View {
                 .onTapGesture { island.open() }
                 .transition(.opacity)
         case .notice(let notice):
-            NoticeView(notice: notice)
+            NoticeView(notice: notice) { island.join($0) }
                 .padding(.top, geometry.notch.height)
                 .contentShape(.rect)
                 .onTapGesture { island.follow(notice) }
@@ -119,6 +119,7 @@ private struct ClosedIsland: View {
         switch side {
         case .cover: CoverArt(playing: island.nowPlaying, size: 22, radius: 6)
         case .claude: Image(systemName: "sparkle").font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange.gradient)
+        case .meeting: Image(systemName: "calendar").font(.system(size: 13, weight: .semibold)).foregroundStyle(.cyan)
         case .hand: Image(systemName: "hand.raised.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
         }
     }
@@ -130,6 +131,9 @@ private struct ClosedIsland: View {
             ActivityRing(style: progress.map { .progress($0) } ?? .turning, color: .orange, lineWidth: 2.5).frame(width: 16, height: 16)
         case .count(let count):
             Text("\(count)").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(.orange)
+        case .minutes(let minutes):
+            Text(minutes == 0 ? "Now" : "\(minutes)m").font(.system(size: 12, weight: .bold, design: .rounded)).monospacedDigit()
+                .contentTransition(.numericText()).foregroundStyle(.cyan)
         }
     }
 
@@ -138,6 +142,7 @@ private struct ClosedIsland: View {
         case .bars: "Playing \(island.nowPlaying.track?.title ?? "")"
         case .working: "Claude is working"
         case .count(let count): count == 1 ? "Claude needs you" : "\(count) things need you"
+        case .minutes(let minutes): "\(island.meetings.soon?.title ?? "Your meeting") \(minutes == 0 ? "starts now" : "in \(minutes) minutes")"
         }
     }
 }
@@ -206,6 +211,7 @@ struct SoundBars: NSViewRepresentable {
 
 private struct NoticeView: View {
     let notice: IslandNotice
+    let join: (Meeting) -> Void
 
     var body: some View {
         HStack(spacing: 11) {
@@ -218,12 +224,13 @@ private struct NoticeView: View {
                 Text(notice.detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
+            if let meeting = notice.meeting, let call = meeting.call { JoinButton(call: call) { join(meeting) } }
         }
         .padding(.horizontal, 20)
         .padding(.top, 4)
         .padding(.bottom, 14)
         .foregroundStyle(.white)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: notice.meeting == nil ? .combine : .contain)
         .accessibilityAddTraits(.isButton)
     }
 
@@ -232,6 +239,7 @@ private struct NoticeView: View {
         case .needsYou: "hand.raised.fill"
         case .done: "checkmark.circle.fill"
         case .failed: "exclamationmark.triangle.fill"
+        case .meeting: "calendar"
         }
     }
 
@@ -240,6 +248,7 @@ private struct NoticeView: View {
         case .needsYou: .orange
         case .done: .green
         case .failed: .red
+        case .meeting: .cyan
         }
     }
 }
@@ -254,12 +263,10 @@ private struct OpenIsland: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                ForEach(island.settings.shownPages) { page in
-                    BarButton(symbol: page.symbol, label: page.title, isOn: island.page == page, badge: badge(page)) {
-                        withAnimation(Motion.quick) { island.page = page }
-                    }
-                }
+                let sides = island.geometry.buttonSides(island.settings.shownPages, width: island.settings.size.width)
+                ForEach(sides.left, content: pageButton)
                 Spacer(minLength: island.geometry.notch.width + 16)
+                ForEach(sides.right, content: pageButton)
                 BarButton(symbol: "macwindow", label: "Open AgentX") { island.leave { _ in } }
                 BarButton(symbol: "gearshape.fill", label: "Island settings") {
                     island.close()
@@ -275,6 +282,7 @@ private struct OpenIsland: View {
                 switch island.page {
                 case .nowPlaying: NowPlayingPage(island: island)
                 case .claude: ClaudePage(island: island)
+                case .calendar: CalendarPage(island: island)
                 case .controls: ControlsPage(island: island)
                 }
             }
@@ -285,7 +293,19 @@ private struct OpenIsland: View {
         .foregroundStyle(.white)
     }
 
-    private func badge(_ page: IslandPage) -> Bool { page == .claude && !model.sessions.approvals.isEmpty }
+    private func pageButton(_ page: IslandPage) -> some View {
+        BarButton(symbol: page.symbol, label: page.title, isOn: island.page == page, badge: badge(page)) {
+            withAnimation(Motion.quick) { island.page = page }
+        }
+    }
+
+    private func badge(_ page: IslandPage) -> Bool {
+        switch page {
+        case .claude: !model.sessions.approvals.isEmpty
+        case .calendar: island.meetings.soon != nil
+        case .nowPlaying, .controls: false
+        }
+    }
 }
 
 /// A small round button beside the camera.
