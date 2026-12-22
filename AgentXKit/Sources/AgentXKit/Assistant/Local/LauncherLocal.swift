@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 
 /// A command being worked out or done on this Mac (no Claude).
 enum LocalState: Equatable {
@@ -301,17 +302,40 @@ extension LauncherController {
     }
 
     /// Whether a row may run without you seeing it first (Siri, Shortcuts and Spotlight's
-    /// "Ask AgentX"): opening apps, files and Settings, showing things, and asking (Claude
+    /// "Ask AgentX"): opening apps, documents and Settings, showing things, and asking (Claude
     /// gets it as outside text; commands that create or send still wait for your OK).
-    /// Quitting an app, opening a web page and starting a coding session wait for you.
+    /// Quitting an app, opening a web page or a file that could run something, and starting a
+    /// coding session wait for you.
     nonisolated static func runsByItself(_ action: LauncherResult.Action) -> Bool {
         switch action {
-        case .open(let url): url.isFileURL || url.scheme == "x-apple.systempreferences"
+        case .open(let url): url.isFileURL ? justOpens(url) : url.scheme == "x-apple.systempreferences"
         case .copy, .doOnMac, .askClaude, .aboutSelection, .aboutScreen: true
         case .local(let plan): !plan.waitsWhenUnseen
         case .tool, .code: false
         }
     }
+
+    /// Whether opening a file only shows it: an app that's in Applications, a folder, or a
+    /// document of a kind known to be harmless. Scripts, installers, disk images, apps in
+    /// Downloads, links to other places and anything unknown don't count.
+    nonisolated static func justOpens(_ file: URL) -> Bool {
+        let url = file.resolvingSymlinksInPath()
+        let keys: Set<URLResourceKey> = [.contentTypeKey, .isDirectoryKey, .isPackageKey]
+        guard let values = try? url.resourceValues(forKeys: keys), let type = values.contentType else { return false }
+        if type.conforms(to: .application) || url.pathExtension.lowercased() == "app" {
+            // Either end of a link: Safari in Applications is one, into the system.
+            return AppIndex.isInstalled(file) || AppIndex.isInstalled(url)
+        }
+        if values.isDirectory == true, values.isPackage != true { return true }
+        if values.isDirectory != true, FileManager.default.isExecutableFile(atPath: url.path) { return false }
+        let runs: [UTType] = [.script, .sourceCode, .executable, .html, .svg, .diskImage, .internetLocation]
+        let shows: [UTType] = [.image, .pdf, .audiovisualContent, .plainText, .rtf, .rtfd, .spreadsheet, .presentation, .epub]
+        if runs.contains(where: type.conforms) { return false }
+        return shows.contains(where: type.conforms) || documents.contains(url.pathExtension.lowercased())
+    }
+
+    /// Word processor files, which macOS has no shared type for.
+    nonisolated private static let documents: Set<String> = ["doc", "docx", "odt", "pages", "numbers", "key"]
 
     func perform(_ result: LauncherResult) {
         switch result.action {
@@ -653,11 +677,19 @@ extension LauncherController {
 
     /// Return pressed before a file search finished: open the newest match when it comes.
     private func openNewestFile(_ find: LocalPlan) {
+        let unseen = outsideRequest != nil
+        outsideRequest = nil
         local = .thinking(query)
         Task {
             let urls = await searchFiles(find, limit: 1)
             if let first = urls.first {
                 local = nil
+                // Asked by Siri or a Shortcut: one that could run something waits as a row.
+                if unseen, !Self.justOpens(first) {
+                    results = [fileRow(first)]
+                    selectedResult = 0
+                    return
+                }
                 NSWorkspace.shared.open(first)
                 hide()
             } else {

@@ -77,6 +77,12 @@ final class AppIndex {
                                   "/System/Cryptexes/App/System/Applications",
                                   NSHomeDirectory() + "/Applications"]
 
+    /// Whether an app is in one of those folders, not in Downloads or somewhere else.
+    nonisolated static func isInstalled(_ app: URL) -> Bool {
+        let path = app.standardizedFileURL.path
+        return path == "/System/Library/CoreServices/Finder.app" || folders.contains { path.hasPrefix($0 + "/") }
+    }
+
     /// Re-read every 10 minutes at most (new installs show up).
     func refreshIfNeeded() {
         if let loadedAt, Date().timeIntervalSince(loadedAt) < 600 { return }
