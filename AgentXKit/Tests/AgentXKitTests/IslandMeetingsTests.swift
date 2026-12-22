@@ -84,7 +84,8 @@ struct MeetingsTests {
         meetings.onStarting = { said.append($0.id) }
         meetings.start()
         while meetings.upcoming.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(meetings.soon == soon && Meetings.minutes(until: soon, at: meetings.now) == 2 && said.isEmpty)
+        // A slow Mac can be past the minute by now, and then it has been said.
+        #expect(meetings.soon == soon && Meetings.minutes(until: soon, at: meetings.now) == (said.isEmpty ? 2 : 1))
         while said.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
         #expect(Meetings.minutes(until: soon, at: meetings.now) == 1)
         await meetings.refresh()   // the calendar changed: not said again

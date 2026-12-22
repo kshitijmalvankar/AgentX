@@ -71,7 +71,7 @@ struct ProcessAndAppleScriptTests {
 
     @Test func slowProgramsAreStopped() async {
         await #expect(throws: ToolError.self) {
-            _ = try await ProcessRunner.run("/bin/sleep", ["5"], timeout: 0.5)
+            _ = try await ProcessRunner.run("/bin/sleep", ["60"], timeout: 0.5)
         }
     }
 

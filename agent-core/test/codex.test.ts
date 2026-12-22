@@ -19,7 +19,8 @@ function setUp(t: { after: (fn: () => void) => void }, ...files: string[]) {
   for (const f of files) writeFileSync(join(home, f), "");
   const service = new CodexService();
   service.configure({ home, path: process.execPath, args: [fake] });
-  t.after(() => { service.shutdown(); rmSync(home, { recursive: true, force: true }); });
+  // Codex may still be writing its last lines while it stops.
+  t.after(() => { service.shutdown(); rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
   const seen: Seen[] = [];
   const waiting: { when: (s: Seen) => boolean; resolve: (s: Seen) => void }[] = [];
   const out = (method: string, params: any) => {
@@ -274,7 +275,7 @@ test("chat ids can't reach other files", () => {
 test("through the sidecar: sign in, chat, list, read back, close", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "agentx-codex-"));
   const child = spawn(process.execPath, [fileURLToPath(new URL("../src/index.ts", import.meta.url))], { stdio: ["pipe", "pipe", "ignore"] });
-  t.after(() => { child.kill(); rmSync(home, { recursive: true, force: true }); });
+  t.after(() => { child.kill(); rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
   const responses = new Map<number, (m: any) => void>();
   const notes: Seen[] = [];
   const waiting: { when: (m: any) => boolean; resolve: (m: any) => void }[] = [];

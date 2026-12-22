@@ -161,7 +161,8 @@ struct TriggerRunTests {
         engine.received(.reviewRequested(pr(42, author: "ana")))
         engine.received(.reviewRequested(pr(42, author: "ana")))
         engine.received(.macWoke)
-        try await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<500 where center.runs.first?.status != .succeeded { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))   // nothing else comes
         let runs = center.runs.filter { $0.automationName == "Nudge" }
         #expect(runs.count == 1)
         #expect(runs.first?.trigger == .event && runs.first?.status == .succeeded)
@@ -212,7 +213,8 @@ struct TriggerRunTests {
         let engine = TriggerEngine(stateFile: dir.appendingPathComponent("trigger-state.json"))
         engine.center = center
         for n in 0..<3 { engine.received(.fileAdded(folder: "/tmp/in", path: "/tmp/in/f\(n).txt")) }
-        try await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<500 where center.runs.count(where: { $0.status == .succeeded }) < TriggerGate.dailyLimit { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))   // nothing else comes
         let fired = center.runs.filter { $0.status == .succeeded }
         let skipped = center.runs.filter { $0.status == .skipped }
         #expect(fired.count == TriggerGate.dailyLimit)

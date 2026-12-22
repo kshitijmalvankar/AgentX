@@ -58,7 +58,8 @@ jobs:
         working-directory: agent-core
       - name: App tests
         if: ${{ !cancelled() }}
-        run: swift test --package-path AgentXKit
+        # One at a time: all at once, they kept GitHub's small Mac so busy that timed ones failed.
+        run: swift test --package-path AgentXKit --no-parallel
       # The optimised build fails in ways tests don't show, so build what you'd install.
       # Without your certificate it's signed ad hoc, and it isn't kept.
       - name: Release build
