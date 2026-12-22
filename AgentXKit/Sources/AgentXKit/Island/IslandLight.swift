@@ -61,13 +61,27 @@ extension Island {
 }
 
 /// Light from below. The top stays black, so the island is still one with the camera.
-struct IslandGlow: View {
-    let light: IslandLight
+/// Another light doesn't replace this one: its colours turn into the new ones.
+struct IslandGlow: View, Animatable {
+    private var first: Color.Resolved
+    private var second: Color.Resolved
+    private var strength: Double
+
+    init(light: IslandLight) {
+        let environment = EnvironmentValues()
+        (first, second, strength) = (light.first.resolve(in: environment), light.second.resolve(in: environment), light.strength)
+    }
+
+    nonisolated var animatableData: AnimatablePair<AnimatablePair<Color.Resolved.AnimatableData, Color.Resolved.AnimatableData>, Double> {
+        get { AnimatablePair(AnimatablePair(first.animatableData, second.animatableData), strength) }
+        set { (first.animatableData, second.animatableData, strength) = (newValue.first.first, newValue.first.second, newValue.second) }
+    }
 
     var body: some View {
+        let (first, second) = (Color(first), Color(second))
         ZStack {
-            RadialGradient(colors: [light.first.opacity(0.58 * light.strength), light.first.opacity(0.18 * light.strength), .clear], center: UnitPoint(x: 0.1, y: 1.1), startRadius: 0, endRadius: 400)
-            RadialGradient(colors: [light.second.opacity(0.5 * light.strength), light.second.opacity(0.15 * light.strength), .clear], center: UnitPoint(x: 0.95, y: 1.15), startRadius: 0, endRadius: 380)
+            RadialGradient(colors: [first.opacity(0.58 * strength), first.opacity(0.18 * strength), .clear], center: UnitPoint(x: 0.1, y: 1.1), startRadius: 0, endRadius: 400)
+            RadialGradient(colors: [second.opacity(0.5 * strength), second.opacity(0.15 * strength), .clear], center: UnitPoint(x: 0.95, y: 1.15), startRadius: 0, endRadius: 380)
             LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.62))
         }
         .allowsHitTesting(false)

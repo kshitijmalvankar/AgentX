@@ -72,19 +72,12 @@ struct IslandView: View {
                         .shadow(color: .black.opacity(isClosed ? 0 : 0.4), radius: 14, y: 6)
                         .shadow(color: outerLight(light), radius: isClosed ? 6 : 24, y: isClosed ? 1 : 12)
                 }
-                if !isClosed {
-                    if let light {
-                        // As wide as the open island from the start: only the outline around it grows.
-                        IslandGlow(light: light)
-                            .frame(width: isOpen ? island.settings.size.width : size.width)
-                            .frame(width: size.width, height: size.height)
-                            .clipShape(shape)
-                            .id(light)
-                            .transition(.opacity.animation(.easeInOut(duration: 0.35)))
-                    }
-                    shape.stroke(LinearGradient(colors: [.clear, .clear, .white.opacity(0.2)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                        .transition(.opacity)
-                }
+                // Always there, so that it grows with the outline instead of being ahead of it.
+                IslandGlow(light: light ?? .claude)
+                    .clipShape(shape)
+                    .opacity(isClosed || light == nil ? 0 : 1)
+                shape.stroke(LinearGradient(colors: [.clear, .clear, .white.opacity(0.2)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                    .opacity(isClosed ? 0 : 1)
             }
             .animation(.easeInOut(duration: 0.35), value: light)
         }
@@ -298,6 +291,7 @@ private struct OpenIsland: View {
     let island: Island
     @Environment(\.openSettings) private var openSettings
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var space
 
     var body: some View {
@@ -327,11 +321,20 @@ private struct OpenIsland: View {
                 case .controls: ControlsPage(island: island)
                 }
             }
+            .id(island.page)
+            .transition(turn)
             .padding(.horizontal, 24)
             .padding(.top, 14)
             .padding(.bottom, 24)
         }
         .foregroundStyle(.white)
+    }
+
+    /// One page is gone before the next rises into its place, so their words never lie over each other.
+    private var turn: AnyTransition {
+        let arrives: AnyTransition = reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8))
+        return .asymmetric(insertion: arrives.animation(.easeOut(duration: 0.22).delay(0.07)),
+                           removal: .opacity.animation(.easeOut(duration: 0.07)))
     }
 
     private func pageButton(_ page: IslandPage) -> some View {
