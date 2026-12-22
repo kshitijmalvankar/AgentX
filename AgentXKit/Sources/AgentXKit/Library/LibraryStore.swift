@@ -461,7 +461,7 @@ public final class LibraryStore {
     /// Add a folder (folders inside it are merged into it).
     public func addFolder(_ url: URL) throws {
         let path = LibraryFolders.canonical(url.path)
-        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
+        let home = LibraryFolders.canonical(NSHomeDirectory())
         guard path != "/", path != home, path != "/Users", path != "/System", path != "/Library" else { throw FolderProblem.tooBig }
         if let reason = PathGuard.reason(for: url) { throw FolderProblem.secret(reason) }
         guard !folders.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { throw FolderProblem.already }
