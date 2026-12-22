@@ -26,8 +26,8 @@ public struct AgentXScenes: Scene {
             }
             CommandMenu("Session") { SessionMenu().environment(model) }
             CommandGroup(after: .sidebar) {
-                ForEach(Array(SidebarItem.allCases.enumerated()), id: \.element) { index, item in
-                    Button(item.title) { model.sidebar = item }
+                ForEach(Array(AppSection.allCases.enumerated()), id: \.element) { index, item in
+                    Button(item.title) { model.section = item }
                         .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
                 }
             }
@@ -54,7 +54,7 @@ private struct SessionMenu: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let c = model.sidebar == .sessions ? model.sessions.selectedConversation : nil
+        let c = model.section == .sessions ? model.sessions.selectedConversation : nil
         if let c, let id = c.claudeId {
             SessionActions(id: id, title: c.title, isArchived: model.sessions.summary(id)?.archived == true, isWorking: c.isWorking)
         } else {
@@ -158,7 +158,7 @@ struct RootView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        switch model.sidebar ?? .dashboard {
+        switch model.section ?? .dashboard {
         case .dashboard: DashboardView()
         case .chats: ChatsView()
         case .sessions: SessionsView()
@@ -174,9 +174,9 @@ private struct Sidebar: View {
 
     var body: some View {
         @Bindable var model = model
-        List(selection: $model.sidebar) {
+        List(selection: $model.section) {
             Section {
-                ForEach(SidebarItem.allCases) { item in
+                ForEach(AppSection.allCases) { item in
                     Label(item.title, systemImage: item.symbol)
                         .badge(badge(for: item))
                         .tag(item)
@@ -219,7 +219,7 @@ private struct Sidebar: View {
     }
 
     /// Approvals waiting: coding sessions on Sessions, Mac conversations on Chats.
-    private func badge(for item: SidebarItem) -> Int {
+    private func badge(for item: AppSection) -> Int {
         switch item {
         case .sessions: model.sessions.approvalCount(kind: .coding)
         case .chats: model.sessions.approvalCount(kind: .assistant)

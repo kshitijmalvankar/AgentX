@@ -37,7 +37,7 @@ enum RouteToken {
 /// What an agentx:// link asks for.
 public enum URLRoute: Equatable, Sendable {
     /// Show a section of the main window.
-    case section(SidebarItem)
+    case section(AppSection)
     /// Show one side of Chats (agentx://assistant opens the Mac side).
     case chats(ClaudeMode)
     /// Open the launcher, optionally with text typed in (never sent).
@@ -89,7 +89,7 @@ public enum URLRoute: Equatable, Sendable {
         case "claude":
             route = .section(.chats)
         default:
-            guard let item = SidebarItem(rawValue: host) else { return .failure(.unknown) }
+            guard let item = AppSection(rawValue: host) else { return .failure(.unknown) }
             route = .section(item)
         }
         if route.needsToken, !RouteToken.matches(query["t"], token: token) { return .failure(.missingToken) }

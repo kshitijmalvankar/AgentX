@@ -87,5 +87,5 @@ enum SectionOption: String, AppEnum {
         .automations: DisplayRepresentation(title: "Automations", image: .init(systemName: "clock.arrow.2.circlepath")),
     ]
 
-    var item: SidebarItem { SidebarItem(rawValue: rawValue) ?? .dashboard }
+    var item: AppSection { AppSection(rawValue: rawValue) ?? .dashboard }
 }

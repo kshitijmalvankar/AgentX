@@ -76,7 +76,7 @@ struct StateBadge: View {
 
 /// "Coming in M2" style placeholder for features not built yet.
 struct ComingSoonView: View {
-    let item: SidebarItem
+    let item: AppSection
     let milestone: String
     let blurb: String
 

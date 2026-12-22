@@ -524,14 +524,14 @@ final class LauncherController {
             return
         }
         hide()
-        model.sidebar = .sessions
+        model.section = .sessions
         model.showMainWindow()
         Task { await model.sessions.startNew(cwd: project, prompt: parts[1], model: nil, mode: .start()) }
     }
 
     func openInApp() {
         hide()
-        model.sidebar = .chats
+        model.section = .chats
         model.claudeMode = .mac
         model.sessions.selectAssistant(conversation?.sessionId ?? conversationID)
         model.showMainWindow()

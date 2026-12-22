@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Observation
 
-public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable {
+public enum AppSection: String, CaseIterable, Identifiable, Hashable, Sendable {
     case dashboard, chats, sessions, github, system, automations
 
     public var id: String { rawValue }
@@ -99,7 +99,7 @@ public final class AppModel {
     /// Folder to preselect the next time the New Session sheet opens.
     public var pendingNewSessionFolder: String?
 
-    public var sidebar: SidebarItem? = .dashboard
+    public var section: AppSection? = .dashboard
     /// Which side of the Chats section is showing (remembered between launches).
     public var claudeMode: ClaudeMode = ClaudeMode(rawValue: UserDefaults.standard.string(forKey: "claudeMode") ?? "") ?? .mac {
         didSet { UserDefaults.standard.set(claudeMode.rawValue, forKey: "claudeMode") }
@@ -528,13 +528,13 @@ public final class AppModel {
 
         What's using the most resources, and does anything look wrong or worth fixing? You can run read-only commands (ps, top -l 1, vm_stat, df -h, pmset -g batt) to look closer. Don't quit apps, delete files or change settings without asking me first.
         """
-        sidebar = .sessions
+        section = .sessions
         Task { await sessions.startNew(cwd: NSHomeDirectory(), prompt: prompt, model: nil, mode: .default) }
     }
 
     /// Show Chats and start a new chat on whichever side you used last.
     public func newChat() {
-        sidebar = .chats
+        section = .chats
         switch claudeMode {
         case .mac: sessions.selectAssistant(nil)
         case .web: ClaudeWebController.shared.startNewChat()
@@ -543,7 +543,7 @@ public final class AppModel {
 
     /// Show claude.ai and start a new chat there.
     public func startNewChat() {
-        sidebar = .chats
+        section = .chats
         claudeMode = .web
         ClaudeWebController.shared.startNewChat()
     }
@@ -553,7 +553,7 @@ public final class AppModel {
     /// conversation starts as having read untrusted content: the chat may
     /// quote web pages or files.
     public func continueOnMac(_ text: String) {
-        sidebar = .chats
+        section = .chats
         claudeMode = .mac
         sessions.selectAssistant(nil)
         macHandoff = MacHandoff(text: text, taint: "text carried over from claude.ai")
@@ -618,16 +618,16 @@ public final class AppModel {
     func perform(_ route: URLRoute) {
         switch route {
         case .section(let item):
-            sidebar = item
+            section = item
             showMainWindow()
         case .chats(let mode):
-            sidebar = .chats
+            section = .chats
             claudeMode = mode
             showMainWindow()
         case .launcher(let prefill):
             LauncherController.shared.showFromLink(prefill: prefill)
         case .approvals:
-            sidebar = .sessions
+            section = .sessions
             showMainWindow()
         case .runAutomation(let id):
             guard let automation = automations.automations.first(where: { $0.id == id }) else { return }
@@ -641,11 +641,11 @@ public final class AppModel {
     public func openSession(_ key: String) {
         let c = sessions.conversations[key] ?? sessions.conversation(forSessionId: key)
         if c?.kind == .assistant || sessions.summary(key)?.isAssistant == true {
-            sidebar = .chats
+            section = .chats
             claudeMode = .mac
             sessions.selectAssistant(key)
         } else {
-            sidebar = .sessions
+            section = .sessions
             sessions.select(key)
         }
     }

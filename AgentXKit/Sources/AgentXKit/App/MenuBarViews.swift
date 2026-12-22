@@ -54,7 +54,7 @@ struct MenuBarContent: View {
                         Label(Format.percent(b.level), systemImage: b.isCharging ? "battery.100percent.bolt" : "battery.75percent")
                     }
                     Spacer()
-                    Button("Details") { openMain(); model.sidebar = .system }.buttonStyle(.link)
+                    Button("Details") { openMain(); model.section = .system }.buttonStyle(.link)
                 }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)

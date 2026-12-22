@@ -585,7 +585,7 @@ struct AutomationsCard: View {
     var body: some View {
         let center = model.automations
         GlassCard("Automations", symbol: "clock.arrow.2.circlepath", tint: .teal) {
-            Button("All") { model.sidebar = .automations }.buttonStyle(.link)
+            Button("All") { model.section = .automations }.buttonStyle(.link)
         } content: {
             let upcoming = center.upcoming.prefix(2)
             let recent = center.runs.filter { $0.status != .running }.prefix(2)
@@ -605,7 +605,7 @@ struct AutomationsCard: View {
             if !recent.isEmpty && !upcoming.isEmpty { Divider() }
             ForEach(Array(recent)) { run in
                 Button {
-                    if let id = run.sessionId { model.openSession(id) } else { model.sidebar = .automations }
+                    if let id = run.sessionId { model.openSession(id) } else { model.section = .automations }
                 } label: {
                     HStack(alignment: .top, spacing: 8) {
                         RunStatusIcon(status: run.status)

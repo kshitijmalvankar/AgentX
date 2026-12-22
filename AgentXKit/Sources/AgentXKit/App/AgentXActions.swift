@@ -110,15 +110,15 @@ public enum AgentXActions {
         guard FileManager.default.fileExists(atPath: path) else { throw Failure.noSuchProject }
         await model.bootstrap()
         if let blocked = model.sessions.startBlockedReason { throw Failure.cantStart(blocked) }
-        model.sidebar = .sessions
+        model.section = .sessions
         model.showMainWindow()
         let c = await model.sessions.startNew(cwd: path, prompt: task, model: nil, mode: .default)
         model.sessions.select(c.id)
     }
 
     /// Show a section of the main window.
-    public static func open(_ section: SidebarItem) {
-        model.sidebar = section
+    public static func open(_ section: AppSection) {
+        model.section = section
         model.showMainWindow()
     }
 

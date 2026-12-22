@@ -98,7 +98,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
                 if let approval = store?.approvals.first(where: { $0.id == id }), let key = store?.conversationKey(for: approval) {
                     AppModel.shared.openSession(key)
                 } else {
-                    AppModel.shared.sidebar = .sessions
+                    AppModel.shared.section = .sessions
                 }
             }
         }

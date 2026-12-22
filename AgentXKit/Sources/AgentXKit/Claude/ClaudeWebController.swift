@@ -195,7 +195,7 @@ public final class ClaudeWebController: NSObject {
     /// The page went to Claude Code: go back to chats and show Sessions instead.
     private func leaveCodePage() {
         if webView.canGoBack { webView.goBack() } else { webView.load(URLRequest(url: Self.newChat)) }
-        AppModel.shared.sidebar = .sessions
+        AppModel.shared.section = .sessions
     }
 
     nonisolated static func isGoogleSignIn(_ url: URL) -> Bool {
@@ -221,7 +221,7 @@ extension ClaudeWebController: WKNavigationDelegate {
             return .cancel
         }
         if action.targetFrame?.isMainFrame != false, Self.isCodePage(url) {
-            AppModel.shared.sidebar = .sessions
+            AppModel.shared.section = .sessions
             return .cancel
         }
         // Embedded content (iframes) can load from anywhere, like in a browser.
@@ -256,7 +256,7 @@ extension ClaudeWebController: WKUIDelegate {
     public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                         for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = action.request.url {
-            if Self.isCodePage(url) { AppModel.shared.sidebar = .sessions }
+            if Self.isCodePage(url) { AppModel.shared.section = .sessions }
             else if let host = url.host, Self.isClaude(host) { webView.load(URLRequest(url: url)) }
             else if Self.isGoogleSignIn(url) { showGoogleSignInTip = true }
             else { OutsideLink.open(url) }

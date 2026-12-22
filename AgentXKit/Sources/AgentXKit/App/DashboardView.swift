@@ -119,19 +119,19 @@ private struct StatusStrip: View {
         let prs = model.github.pullRequests
         FlowLayout(spacing: 8, lineSpacing: 8) {
             if waiting > 0 {
-                pill("\(waiting) waiting for you", "hand.raised.fill", .orange) { model.sidebar = .sessions }
+                pill("\(waiting) waiting for you", "hand.raised.fill", .orange) { model.section = .sessions }
             }
             pill(running == 0 ? "No agents running" : "\(running) running", "bolt.fill", running == 0 ? .secondary : .green) {
-                model.sidebar = .sessions
+                model.section = .sessions
             }
             if let prs {
                 if !prs.toReview.isEmpty {
-                    pill("\(prs.toReview.count) to review", "eye.fill", .purple) { model.sidebar = .github }
+                    pill("\(prs.toReview.count) to review", "eye.fill", .purple) { model.section = .github }
                 }
                 pill(prs.mine.isEmpty ? "No open PRs" : "\(prs.mine.count) open PR\(prs.mine.count == 1 ? "" : "s")",
-                     "arrow.triangle.pull", .indigo) { model.sidebar = .github }
+                     "arrow.triangle.pull", .indigo) { model.section = .github }
                 if prs.failing > 0 {
-                    pill("\(prs.failing) failing", "xmark.octagon.fill", .red) { model.sidebar = .github }
+                    pill("\(prs.failing) failing", "xmark.octagon.fill", .red) { model.section = .github }
                 }
             }
             if let usage = model.usage.usage, let highest = usage.highest {
@@ -230,7 +230,7 @@ private struct PullRequestsCard: View {
     var body: some View {
         let store = model.github
         GlassCard("Pull Requests", symbol: "arrow.triangle.pull", tint: .indigo) {
-            Button("GitHub") { model.sidebar = .github }.buttonStyle(.link)
+            Button("GitHub") { model.section = .github }.buttonStyle(.link)
         } content: {
             if let prs = store.pullRequests {
                 if !prs.toReview.isEmpty {
@@ -253,7 +253,7 @@ private struct PullRequestsCard: View {
                     HStack {
                         EmptyNote(text: "Connect GitHub to see your pull requests.", symbol: "link")
                         Spacer()
-                        Button("Set Up") { model.sidebar = .github }.secondaryButton().controlSize(.small)
+                        Button("Set Up") { model.section = .github }.secondaryButton().controlSize(.small)
                     }
                 default:
                     ProgressView().controlSize(.small)
@@ -357,7 +357,7 @@ private struct RecentSessionsCard: View {
 
     var body: some View {
         GlassCard("Recent Sessions", symbol: "clock.fill", tint: .blue) {
-            Button("All") { model.sidebar = .sessions }.buttonStyle(.link)
+            Button("All") { model.section = .sessions }.buttonStyle(.link)
         } content: {
             let recent = model.sessions.codingSessions.prefix(5)
             if recent.isEmpty {
@@ -477,7 +477,7 @@ private struct VitalsCard: View {
 
     var body: some View {
         GlassCard("This Mac", symbol: "gauge.with.dots.needle.50percent", tint: .mint) {
-            Button("Details") { model.sidebar = .system }.buttonStyle(.link)
+            Button("Details") { model.section = .system }.buttonStyle(.link)
         } content: {
             if let s = model.system.latest {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {

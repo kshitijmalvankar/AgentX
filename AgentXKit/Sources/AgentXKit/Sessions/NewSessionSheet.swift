@@ -128,7 +128,7 @@ struct NewSessionSheet: View {
         starting = true
         let (folder, prompt, choice, mode) = (folder, prompt, modelChoice, mode)
         let (keepGoing, minutes, attachments) = (keepGoing, minutes, attachments)
-        model.sidebar = .sessions
+        model.section = .sessions
         dismiss()
         Task {
             if keepGoing {

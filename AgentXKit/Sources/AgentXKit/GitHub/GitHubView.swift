@@ -343,7 +343,7 @@ struct GitHubActivityCard: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Button("Details") { model.sidebar = .github }.buttonStyle(.link)
+                Button("Details") { model.section = .github }.buttonStyle(.link)
             }
         } content: {
             if let s = store.snapshot {
@@ -364,7 +364,7 @@ struct GitHubActivityCard: View {
                     HStack {
                         Text("Connect GitHub to see your contributions and repositories.").foregroundStyle(.secondary)
                         Spacer()
-                        Button("Set Up") { model.sidebar = .github }.secondaryButton()
+                        Button("Set Up") { model.section = .github }.secondaryButton()
                     }
                 default:
                     ProgressView().frame(maxWidth: .infinity)

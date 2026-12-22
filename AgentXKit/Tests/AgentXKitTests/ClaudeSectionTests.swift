@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct ClaudeSectionTests {
     @Test func oneSectionReplacesChatsAndAssistant() {
-        #expect(SidebarItem.allCases.map(\.rawValue) == ["dashboard", "chats", "sessions", "github", "system", "automations"])
+        #expect(AppSection.allCases.map(\.rawValue) == ["dashboard", "chats", "sessions", "github", "system", "automations"])
         #expect(ClaudeMode.mac.title == "On this Mac")
         #expect(ClaudeMode.web.explanation.contains("Can't act on your Mac"))
     }
