@@ -32,6 +32,19 @@ struct SessionRegistryTests {
         #expect(SessionRegistry.scan(in: dir, ownParents: [getppid()]).isEmpty)
     }
 
+    @Test("What Claude is doing in another app", arguments: [
+        (#""status":"busy","#, ExternalSession.Activity.working), (#""status":"waiting","#, .waiting),
+        (#""status":"idle","#, .idle), (#""status":"dreaming","#, .idle), ("", .idle),
+    ])
+    func readsWhatItsDoing(status: String, activity: ExternalSession.Activity) throws {
+        let dir = try fixtureDir([])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let json = #"{"pid":\#(getpid()),"sessionId":"s","entrypoint":"cli",\#(status)"name":"Fix it","cwd":"/tmp/site"}"#
+        try Data(json.utf8).write(to: dir.appendingPathComponent("\(getpid()).json"))
+        let session = try #require(SessionRegistry.scan(in: dir, ownParents: [])["s"]?.first)
+        #expect(session.activity == activity && session.name == "Fix it" && session.cwd == "/tmp/site")
+    }
+
     @Test func namesKnownApps() {
         #expect(ExternalSession(pid: 1, entrypoint: "cli").appName == "a terminal")
         #expect(ExternalSession(pid: 1, entrypoint: "claude-vscode").appName == "VS Code")

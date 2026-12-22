@@ -90,8 +90,10 @@ extension AppModel {
 
     private func conversationStatus(_ kind: ConversationKind) -> BubbleStatus {
         let conversations = sessions.liveOrStarting.filter { $0.kind == kind }
-        return .conversations(waiting: sessions.approvalCount(kind: kind),
-                              working: conversations.count { $0.isWorking || $0.sending != nil },
+        // Sessions lists what runs in other apps too.
+        let elsewhere = kind == .coding ? sessions.externalWork : []
+        return .conversations(waiting: sessions.approvalCount(kind: kind) + elsewhere.count(where: \.isWaiting),
+                              working: conversations.count { $0.isWorking || $0.sending != nil } + elsewhere.count { !$0.isWaiting },
                               tasks: tasks.active.filter { $0.kind == kind })
     }
 }

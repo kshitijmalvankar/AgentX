@@ -1,5 +1,5 @@
+import AppKit
 import Darwin
-import Foundation
 
 /// A Claude Code process outside AgentX that has a session open
 /// (the Claude app, a terminal, VS Code, ...).
@@ -8,6 +8,12 @@ public struct ExternalSession: Sendable, Hashable {
     public let entrypoint: String?
     /// The app it runs under, when it's an AgentX ("AgentX", "AgentX Dev").
     public var hostApp: String? = nil
+    /// What Claude is doing there, as Claude Code says. One it doesn't explain counts as idle.
+    public var activity = Activity.idle
+    public var name: String? = nil
+    public var cwd: String? = nil
+
+    public enum Activity: String, Sendable { case idle, working = "busy", waiting }
 
     public var appName: String {
         if let hostApp { return hostApp }
@@ -22,6 +28,16 @@ public struct ExternalSession: Sendable, Hashable {
     }
 }
 
+/// A session where Claude is working, or waiting for you, in another app.
+struct ExternalWork: Identifiable, Equatable, Sendable {
+    /// The session's id.
+    let id: String
+    let title: String
+    let folder: String?
+    let session: ExternalSession
+    var isWaiting: Bool { session.activity == .waiting }
+}
+
 /// Reads Claude Code's registry of running sessions (~/.claude/sessions/<pid>.json)
 /// to tell which sessions are open in other apps right now.
 enum SessionRegistry {
@@ -33,6 +49,9 @@ enum SessionRegistry {
         let pid: Int32
         let sessionId: String
         let entrypoint: String?
+        let status: String?
+        let name: String?
+        let cwd: String?
     }
 
     /// sessionId → processes outside AgentX that have it open. Processes whose
@@ -47,7 +66,9 @@ enum SessionRegistry {
                   isAlive(entry.pid) else { continue }
             if let parent = parentPID(of: entry.pid), ownParents.contains(parent) { continue }
             let host = entry.entrypoint?.hasPrefix("sdk") == true ? agentXApp(above: entry.pid) : nil
-            result[entry.sessionId, default: []].append(ExternalSession(pid: entry.pid, entrypoint: entry.entrypoint, hostApp: host))
+            result[entry.sessionId, default: []].append(ExternalSession(
+                pid: entry.pid, entrypoint: entry.entrypoint, hostApp: host,
+                activity: entry.status.flatMap(ExternalSession.Activity.init) ?? .idle, name: entry.name, cwd: entry.cwd))
         }
         return result
     }
@@ -58,6 +79,17 @@ enum SessionRegistry {
         for _ in 0..<4 {
             guard let parent = parentPID(of: current), parent > 1 else { return nil }
             if let name = appName(ofPath: executablePath(of: parent)) { return name }
+            current = parent
+        }
+        return nil
+    }
+
+    /// The app with windows that a session runs in: its shell's terminal, an editor, the Claude app.
+    @MainActor static func hostApp(of pid: Int32) -> NSRunningApplication? {
+        var current = pid
+        for _ in 0..<12 {
+            if let app = NSRunningApplication(processIdentifier: current), app.activationPolicy == .regular { return app }
+            guard let parent = parentPID(of: current), parent > 1 else { return nil }
             current = parent
         }
         return nil

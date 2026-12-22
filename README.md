@@ -86,7 +86,7 @@ A bubble shows only its name while all is quiet. When something is going on, it 
 
 | Bubble | Says |
 |---|---|
-| Sessions, Chats | "1 needs you" (an approval or a question), "2 working", or how far a long task is ("3 of 12 done") |
+| Sessions, Chats | Work in AgentX, and for Sessions in other apps too: "1 needs you" (an approval or a question), "2 working", or how far a long task is ("3 of 12 done") |
 | GitHub | Pull requests to review, or your checks that are failing |
 | System | Only trouble: running hot, low on memory, a nearly full disk, a low battery, or a CPU that stays busy |
 | Dashboard | A plan limit that's 80% used |

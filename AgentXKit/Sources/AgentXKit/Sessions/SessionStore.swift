@@ -117,6 +117,8 @@ public final class SessionStore {
     @ObservationIgnored var onApprovalRequested: ((ApprovalRequest) -> Void)?
     /// A Claude Code turn ended (`result` message): used to finish automation runs.
     @ObservationIgnored var onTurnFinished: ((Conversation, JSONValue) -> Void)?
+    /// What Claude was doing in other apps, and what it's doing there now.
+    @ObservationIgnored var onExternalWork: (([ExternalWork], [ExternalWork]) -> Void)?
     /// An unattended run's approval went unanswered and was denied.
     @ObservationIgnored var onApprovalTimedOut: ((Conversation) -> Void)?
     /// How long an unattended run waits for an approval before denying it.
@@ -307,6 +309,16 @@ public final class SessionStore {
         conversation.sessionId.flatMap { externalOwners[$0] } ?? []
     }
 
+    /// Claude at work in other apps: the Claude app, a terminal, an editor.
+    var externalWork: [ExternalWork] {
+        externalOwners.compactMap { id, owners in
+            guard let owner = owners.first(where: { $0.activity == .waiting }) ?? owners.first(where: { $0.activity == .working }),
+                  conversation(forSessionId: id)?.isWorking != true else { return nil }
+            let folder = owner.cwd.map { ($0 as NSString).lastPathComponent }
+            return ExternalWork(id: id, title: summary(id)?.title ?? owner.name ?? folder ?? "Claude Code", folder: folder, session: owner)
+        }.sorted { $0.title < $1.title }
+    }
+
     /// How many approvals are waiting in conversations of one kind (the home screen's bubbles).
     public func approvalCount(kind: ConversationKind) -> Int {
         approvals.filter { conversation(forHandle: $0.handle)?.kind == kind }.count
@@ -366,7 +378,10 @@ public final class SessionStore {
         var ownParents: Set<Int32> = [getpid()]
         if let sidecar = client.sidecarPID { ownParents.insert(sidecar) }
         let owners = SessionRegistry.scan(ownParents: ownParents)
-        if owners != externalOwners { externalOwners = owners }
+        guard owners != externalOwners else { return }
+        let before = externalWork
+        externalOwners = owners
+        onExternalWork?(before, externalWork)
     }
 
     /// If an idle conversation's session file has been written since we
