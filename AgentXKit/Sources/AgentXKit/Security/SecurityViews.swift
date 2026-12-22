@@ -50,7 +50,7 @@ struct SecuritySettingsView: View {
             }
 
             Section {
-                Text("Web pages, email, notes, calendar invites, what's on your screen, files outside your projects and anything a schedule or trigger brings in can contain instructions written to steer Claude. Once a conversation has read any of it, AgentX asks before anything that could send your data out (fetching a URL, opening a link, the clipboard, connected tools), and \"Always Allow\" isn't offered for sending or deleting. Scheduled runs start this way.")
+                Text("Web pages, email, notes, calendar invites, what's on your screen, files outside your projects and anything a schedule or trigger brings in can contain instructions written to steer Claude. Once a conversation has read any of it, AgentX asks before anything that could send your data out (fetching a URL, opening a link, the clipboard, connected tools), and rules you saved with \"Always Allow\" stop counting. Sending and deleting ask every time, in every conversation. Scheduled runs start this way.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle(isOn: $trustConnectorReads) {
