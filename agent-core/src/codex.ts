@@ -15,7 +15,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
-import { encodeLine, log, splitLines } from "./rpc.ts";
+import { LineReader, encodeLine, log } from "./rpc.ts";
 
 /** Codex features a chat doesn't need. With these off, the model has no way to run anything. */
 const FEATURES_OFF = [
@@ -107,12 +107,10 @@ export class Codex {
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child = child;
-    let buffer = "";
+    const reader = new LineReader();
     child.stdout!.setEncoding("utf8");
     child.stdout!.on("data", (chunk: string) => {
-      const { lines, rest } = splitLines(buffer + chunk);
-      buffer = rest;
-      for (const line of lines) if (line.trim()) this.receive(line);
+      for (const line of reader.push(chunk)) if (line.trim()) this.receive(line);
     });
     child.stderr!.setEncoding("utf8");
     child.stderr!.on("data", (text: string) => {

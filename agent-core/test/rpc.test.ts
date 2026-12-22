@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { encodeLine, splitLines } from "../src/rpc.ts";
+import { LineReader, encodeLine } from "../src/rpc.ts";
 
 test("a message with line separators inside stays one line", () => {
   // Emails can contain U+2028/U+2029; JSON allows them raw, Node's readline split on them.
@@ -12,8 +12,21 @@ test("a message with line separators inside stays one line", () => {
 
 test("lines end at newlines only, and partial lines wait for the rest", () => {
   const raw = '{"a":"x y"}\n{"b":1}\r\n{"c":';
-  const { lines, rest } = splitLines(raw);
-  assert.deepEqual(lines, ['{"a":"x y"}', '{"b":1}']);
-  assert.equal(rest, '{"c":');
-  assert.deepEqual(JSON.parse(lines[0]), { a: "x y" });
+  const reader = new LineReader(), lines = reader.push(raw);
+  assert.deepEqual(lines, ['{"a":"x\u2028y"}', '{"b":1}']);
+  assert.deepEqual(JSON.parse(lines[0]), { a: "x\u2028y" });
+  assert.deepEqual(reader.push(""), []);
+  assert.deepEqual(reader.push("3"), []);
+  assert.deepEqual(reader.push("}\n\n"), ['{"c":3}', ""]);
+  assert.deepEqual(reader.push("next\n"), ["next"]);
+});
+
+test("a message of many MB is read without going over it again and again", () => {
+  const text = JSON.stringify({ d: "x".repeat(32_000_000) }) + "\n";
+  const reader = new LineReader(), start = performance.now();
+  let got: string[] = [];
+  for (let i = 0; i < text.length; i += 65_536) got = got.concat(reader.push(text.slice(i, i + 65_536)));
+  assert.equal(got.length, 1);
+  assert.equal(got[0].length, text.length - 1);
+  assert.ok(performance.now() - start < 400, `${performance.now() - start} ms`); // it was over a second
 });

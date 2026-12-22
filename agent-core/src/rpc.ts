@@ -34,11 +34,21 @@ export function encodeLine(obj: unknown): string {
   return JSON.stringify(obj).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029") + "\n";
 }
 
-/** Split a stream's text into lines at "\n" only. Returns the complete lines and keeps the rest. */
-export function splitLines(buffer: string): { lines: string[]; rest: string } {
-  const parts = buffer.split("\n");
-  const rest = parts.pop() ?? "";
-  return { lines: parts.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l)), rest };
+/**
+ * Splits a stream's text into lines at "\n" only. The start of an unfinished line is kept in pieces, so a
+ * long one (a picture is several MB) isn't searched again for every piece that arrives.
+ */
+export class LineReader {
+  private readonly pieces: string[] = [];
+
+  /** The lines this piece completes. */
+  push(chunk: string): string[] {
+    const parts = chunk.split("\n");
+    const rest = parts.pop()!;
+    if (parts.length && this.pieces.length) parts[0] = this.pieces.splice(0).join("") + parts[0];
+    if (rest) this.pieces.push(rest);
+    return parts.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+  }
 }
 
 function write(obj: unknown): void {
@@ -128,12 +138,10 @@ async function dispatch(msg: any): Promise<void> {
 
 /** Start reading stdin. Exits the process when the app closes the pipe. */
 export function listen(onClose: () => void): void {
-  let buffer = "";
+  const reader = new LineReader();
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk: string) => {
-    const { lines, rest } = splitLines(buffer + chunk);
-    buffer = rest;
-    for (const line of lines) {
+    for (const line of reader.push(chunk)) {
       if (!line.trim()) continue;
       let msg: any;
       try {
