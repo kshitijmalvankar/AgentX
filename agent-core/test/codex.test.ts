@@ -33,7 +33,7 @@ function setUp(t: { after: (fn: () => void) => void }, ...files: string[]) {
   const ended: CodexSession[] = [];
   const chat = (start: CodexStart = {}) => new CodexSession(start, (s) => ended.push(s), service, out);
   /** Send a message and wait until ChatGPT is done with it. */
-  const ask = async (s: CodexSession, text: string) => { const idle = state("idle"); s.send(text); await idle; await s.saved(); };
+  const ask = async (s: CodexSession, text: string) => { const idle = state("idle"); s.send(text); await idle; };
   const messages = () => seen.filter((s) => s.method === "session.event" && s.params.message.type !== "stream_event").map((s) => s.params.message);
   return { home, service, seen, out, next, state, chat, ask, messages, ended };
 }
@@ -186,7 +186,6 @@ test("if Codex crashes the chat ends with what it had, and the next message star
   s.send("crash now");
   assert.match((await end).params.error, /engine stopped/);
   assert.deepEqual(ended, [s]);
-  await s.saved();
   const saved = await readChat(home, s.sessionId!);
   assert.equal((saved.at(-1) as any).message.content[0].text, "Half an ans");
   await ask(chat({ resume: s.sessionId }), "still there?");
@@ -270,6 +269,39 @@ test("a chat that started with Claude notes its session, and Codex isn't told", 
 test("chat ids can't reach other files", () => {
   assert.throws(() => chatFile("/tmp/x", "../../etc/passwd"));
   assert.throws(() => chatFile("/tmp/x", ""));
+});
+
+test("reading a chat waits for what's still being written", async (t) => {
+  const { home } = setUp(t);
+  const id = "00000000-0000-7000-8000-000000000001";
+  const said = (n: number) => ({ type: "user" as const, timestamp: `2026-12-22T10:00:${n}`, message: { content: `message ${n}` } });
+  const writes = [10, 11, 12].map((n) => appendToChat(home, id, [said(n)]));
+  assert.deepEqual((await readChat(home, id)).map((m: any) => m.message.content), ["message 10", "message 11", "message 12"]);
+  writes.push(appendToChat(home, id, [said(13)]));
+  assert.equal((await listChats(home))[0].lastModified, Date.parse("2026-12-22T10:00:13"));
+  await Promise.all(writes);
+});
+
+test("quitting in the middle of an answer keeps what was there", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "agentx-codex-"));
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../src/index.ts", import.meta.url))], { stdio: ["pipe", "pipe", "ignore"] });
+  t.after(() => { child.kill(); rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+  const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+  const send = (id: number, method: string, params: unknown) => child.stdin!.write(JSON.stringify({ id, method, params }) + "\n");
+  let sessionId = "";
+  const answering = new Promise<void>((resolve) => createInterface({ input: child.stdout! }).on("line", (line) => {
+    const m = JSON.parse(line);
+    if (m.method === "session.started") sessionId = m.params.sessionId;
+    if (m.params?.message?.event?.delta?.text === "So far") resolve();
+  }));
+  send(1, "chatgpt.configure", { home, path: process.execPath, args: [fake] });
+  send(2, "session.start", { engine: "chatgpt", cwd: home, prompt: "slow" });
+  await answering;
+  // As when the app goes away: nobody reads the engine any more either.
+  child.stdout!.destroy();
+  child.stdin!.end();
+  assert.equal(await exited, 0);
+  assert.equal((await readChat(home, sessionId) as any).at(-1).message.content[0].text, "So far");
 });
 
 test("through the sidecar: sign in, chat, list, read back, close", async (t) => {

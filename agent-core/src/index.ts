@@ -2,6 +2,7 @@
 // it over stdin/stdout (see rpc.ts for the wire format).
 
 import { readFileSync } from "node:fs";
+import { chatsWritten } from "./codexChats.ts";
 import { handle, listen, log, notify } from "./rpc.ts";
 import { registerChatGPTHandlers } from "./codexSession.ts";
 import { registerMacToolHandlers } from "./macTools.ts";
@@ -17,9 +18,17 @@ registerSessionHandlers();
 registerMacToolHandlers();
 registerChatGPTHandlers();
 
+let stopping = false;
 function shutdown(): void {
+  if (stopping) return;
+  stopping = true;
+  // The app may be gone already, and then writing to it fails.
+  process.stdout.on("error", () => {});
+  process.stderr.on("error", () => {});
+  setTimeout(() => process.exit(0), 2000);
   closeAllSessions();
-  process.exit(0);
+  // An answer that was cut off is kept: let it reach the disk.
+  void chatsWritten().then(() => process.exit(0));
 }
 
 listen(shutdown);

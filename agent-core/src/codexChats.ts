@@ -36,10 +36,23 @@ export function stamped(entry: ChatEntry): ChatEntry {
   return { ...entry, uuid: entry.uuid ?? randomUUID(), timestamp: entry.timestamp ?? new Date().toISOString(), engine: "chatgpt" };
 }
 
+/** What's still being written, by file: one thing at a time, and reading waits for it. */
+const writing = new Map<string, Promise<void>>();
+
 export async function appendToChat(home: string, id: string, entries: ChatEntry[]): Promise<void> {
   const file = chatFile(home, id);
-  await mkdir(chatsFolder(home), { recursive: true, mode: 0o700 });
-  await appendFile(file, entries.map((e) => JSON.stringify(e) + "\n").join(""), { mode: 0o600 });
+  const write = (writing.get(file) ?? Promise.resolve()).then(async () => {
+    await mkdir(chatsFolder(home), { recursive: true, mode: 0o700 });
+    await appendFile(file, entries.map((e) => JSON.stringify(e) + "\n").join(""), { mode: 0o600 });
+  });
+  const over: Promise<void> = write.catch(() => {}).then(() => { if (writing.get(file) === over) writing.delete(file); });
+  writing.set(file, over);
+  return write;
+}
+
+/** Everything said so far is on disk. */
+export async function chatsWritten(): Promise<void> {
+  await Promise.all(writing.values());
 }
 
 function parse(text: string): ChatEntry[] {
@@ -59,7 +72,9 @@ function parse(text: string): ChatEntry[] {
 export const linkToClaude = (home: string, id: string, claude: string) => appendToChat(home, id, [{ type: "chat", claude }]);
 
 export async function readChat(home: string, id: string): Promise<ChatEntry[]> {
-  const text = await readFile(chatFile(home, id), "utf8").catch(() => "");
+  const file = chatFile(home, id);
+  await writing.get(file);
+  const text = await readFile(file, "utf8").catch(() => "");
   return parse(text).filter((e) => e.type !== "chat");
 }
 
@@ -95,6 +110,7 @@ function listed(id: string, text: string, folder: string, modified: number): Lis
 /** Every ChatGPT chat, newest first, in the form of Claude's session list. */
 export async function listChats(home: string): Promise<Listed[]> {
   const folder = chatsFolder(home);
+  await chatsWritten();
   const names = (await readdir(folder).catch(() => [] as string[])).filter((n) => n.endsWith(".jsonl") && idPattern.test(n.slice(0, -6)));
   const chats: Listed[] = [];
   for (const name of names) {

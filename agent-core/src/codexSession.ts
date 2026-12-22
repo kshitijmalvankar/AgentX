@@ -46,7 +46,6 @@ export class CodexSession implements CodexListener {
   /** The reply being written: kept if you stop it half way. */
   private partial: { id: string; text: string } | undefined;
   private lastError: any;
-  private saving: Promise<void> = Promise.resolve();
   /** The date ChatGPT was last told. */
   private toldDate = "";
   private model: string | undefined;
@@ -133,7 +132,7 @@ export class CodexSession implements CodexListener {
     if (show) this.out("session.event", { handle: this.handle, message: full });
     const { home, sessionId } = this;
     if (!sessionId) return;
-    this.saving = this.saving.then(() => appendToChat(home, sessionId, [full])).catch((err) => log("couldn't save a ChatGPT message:", err.message));
+    appendToChat(home, sessionId, [full]).catch((err) => log("couldn't save a ChatGPT message:", err.message));
   }
 
   private show(message: unknown): void {
@@ -315,11 +314,6 @@ export class CodexSession implements CodexListener {
     if (this.state === state) return;
     this.state = state;
     this.out("session.state", { handle: this.handle, sessionId: this.sessionId, state });
-  }
-
-  /** For tests: everything so far is in the chat's file. */
-  async saved(): Promise<void> {
-    await this.saving;
   }
 }
 
