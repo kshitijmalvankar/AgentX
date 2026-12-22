@@ -749,7 +749,7 @@ struct SessionControls: View {
             // Permission modes are for coding sessions; Mac conversations follow AgentX's own rules.
             if conversation.kind == .coding {
                 Menu {
-                    ForEach(PermissionModeOption.allCases) { mode in
+                    ForEach(PermissionModeOption.available(for: conversation.currentModel.flatMap(model.models.model), in: model.models)) { mode in
                         Toggle(isOn: Binding(get: { conversation.permissionMode == mode },
                                              set: { _ in Task { await model.sessions.setPermissionMode(mode, for: conversation) } })) {
                             Text(mode.shortLabel)

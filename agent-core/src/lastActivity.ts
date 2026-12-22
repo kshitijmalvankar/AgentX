@@ -55,6 +55,28 @@ export async function lastMessageId(sessionId: string, root?: string): Promise<s
   }
 }
 
+/** The permission mode a session was last in, from the end of its file: Claude Code notes each change, and the mode of each message. */
+export async function lastPermissionMode(sessionId: string, root?: string): Promise<string | undefined> {
+  const path = (await sessionFiles(root)).get(sessionId);
+  const file = path ? await open(path, "r").catch(() => undefined) : undefined;
+  if (!file) return undefined;
+  try {
+    const { size } = await file.stat();
+    const length = Math.min(1024 * 1024, size), buffer = Buffer.alloc(length);
+    await file.read(buffer, 0, length, size - length);
+    for (const line of buffer.toString("utf8").split("\n").reverse()) {
+      if (!line.includes('"permissionMode"')) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (typeof entry.permissionMode === "string" && !entry.isSidechain) return entry.permissionMode;
+      } catch { /* the first line of a tail is usually cut off */ }
+    }
+    return undefined;
+  } finally {
+    await file.close();
+  }
+}
+
 type Cached = { mtimeMs: number; size: number; time?: number };
 const cache = new Map<string, Cached>();
 

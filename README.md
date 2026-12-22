@@ -146,6 +146,11 @@ Type `/` in a chat or session, or click the wand under the message field, and pi
 
 It's read again each time you open it, so a new skill is there right away. Skills are Claude's: ChatGPT can't run them.
 
+### Sessions
+
+- **Less asking:** a new session starts in **Auto**, like Claude Code itself. Claude checks each step on its own and stops the risky ones, so you're asked much less. Choose another start in Settings → General → Sessions, or change it under the message field at any time. Models without Auto start in Ask, and so do sessions started by a Shortcut, because their text can come from somewhere else.
+- **Continuing** a session keeps the mode it was last in, here or in another app. If nothing was checked at all there (`bypassPermissions`), it goes on in Ask.
+
 ### Files and pictures
 
 Drop files, folders or pictures on a chat, paste them with ⌘V, or click the paperclip. Claude reads what you attach without asking, wherever it is on your Mac, and nothing next to it. In a chat on this Mac, a file from outside your projects or a picture counts as outside content, so Claude asks before anything that could send data out. Attachments go to Claude, not to ChatGPT.

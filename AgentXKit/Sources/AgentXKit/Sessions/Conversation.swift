@@ -83,6 +83,8 @@ public final class Conversation: Identifiable {
     var currentModel: String? { model == Self.defaultModel ? nil : model ?? (engine == .claude && claudeId != nil ? lastModel : nil) }
     static let defaultModel = "default"
     public var permissionMode: PermissionModeOption = .default
+    /// You chose the mode here, or its process said so: what the file says is older.
+    @ObservationIgnored var knowsMode = false
     /// The newest plan Claude proposed in this conversation (ExitPlanMode), and its file.
     public var latestPlan: (text: String, path: String?)? {
         for item in items.reversed() {

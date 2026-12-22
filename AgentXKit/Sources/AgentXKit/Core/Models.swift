@@ -36,6 +36,8 @@ public struct ModelInfo: Codable, Sendable, Identifiable, Hashable {
     public var description: String?
     /// The effort levels the model takes ("low" … "max"), when the SDK says.
     public var supportedEffortLevels: [String]?
+    /// Whether Auto works with this model.
+    public var supportsAutoMode: Bool?
     public var id: String { value }
 }
 
@@ -141,6 +143,21 @@ public enum LiveState: String, Sendable {
 /// (skip every check) and "don't ask" are left out on purpose.
 public enum PermissionModeOption: String, CaseIterable, Identifiable, Sendable {
     case `default`, acceptEdits, plan, auto
+
+    /// What a new session starts in: Auto, like Claude Code itself, unless you chose another in Settings.
+    static let startKey = "newSessionMode"
+    static func start(_ defaults: UserDefaults = .standard) -> PermissionModeOption {
+        defaults.string(forKey: startKey).flatMap(PermissionModeOption.init) ?? .auto
+    }
+
+    /// The modes that work with `model` (nil: the usual one). Auto needs a newer model, when the list says which.
+    static func available(for model: ModelInfo?, in models: [ModelInfo]) -> [PermissionModeOption] {
+        guard let model, model.supportsAutoMode != true, models.contains(where: { $0.supportsAutoMode == true }) else { return allCases }
+        return allCases.filter { $0 != .auto }
+    }
+
+    /// For a session that's continued: the mode it was last in. One AgentX doesn't have (nothing is checked at all) becomes Ask.
+    static func continued(_ last: String?) -> PermissionModeOption { last.flatMap(PermissionModeOption.init) ?? .default }
 
     public var id: String { rawValue }
     public var shortLabel: String {

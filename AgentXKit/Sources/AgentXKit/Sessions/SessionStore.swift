@@ -364,10 +364,19 @@ public final class SessionStore {
         c.isLoadingHistory = true
         defer { c.isLoadingHistory = false }
         do {
+            async let mode = lastMode(of: c)
             c.loadHistory(try await messages(of: c))
+            if let mode = await mode, !c.knowsMode, !c.isLive { c.permissionMode = mode }
         } catch {
             c.error = "Couldn't load history: \(error.localizedDescription)"
         }
+    }
+
+    /// The mode a session was in when it last ran, here or in another app.
+    private func lastMode(of c: Conversation) async -> PermissionModeOption? {
+        guard c.kind == .coding, !c.knowsMode, let id = c.claudeId,
+              let found = try? await client.call("sessions.mode", ["sessionId": .string(id)]) else { return nil }
+        return .continued(found["permissionMode"]?.string)
     }
 
     /// Show more of what came before Claude summed up the chat.
@@ -663,6 +672,7 @@ public final class SessionStore {
     public func setPermissionMode(_ mode: PermissionModeOption, for c: Conversation) async {
         let before = c.permissionMode
         c.permissionMode = mode
+        c.knowsMode = true
         guard let handle = c.liveHandle else { return }
         do {
             try await client.call("session.setPermissionMode", ["handle": .string(handle), "mode": .string(mode.rawValue)])
@@ -815,6 +825,7 @@ public final class SessionStore {
             if let id = params["sessionId"]?.string { c.started(id) }
             c.model = params["model"]?.string ?? c.model
             if let mode = params["permissionMode"]?.string.flatMap(PermissionModeOption.init) { c.permissionMode = mode }
+            c.knowsMode = true
             onSessionStarted?(c)
 
         case "session.mode":

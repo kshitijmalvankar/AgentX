@@ -526,7 +526,7 @@ final class LauncherController {
         hide()
         model.sidebar = .sessions
         model.showMainWindow()
-        Task { await model.sessions.startNew(cwd: project, prompt: parts[1], model: nil, mode: .default) }
+        Task { await model.sessions.startNew(cwd: project, prompt: parts[1], model: nil, mode: .start()) }
     }
 
     func openInApp() {

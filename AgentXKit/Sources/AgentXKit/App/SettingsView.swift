@@ -19,6 +19,7 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(PermissionModeOption.startKey) private var startMode: PermissionModeOption = .auto
     @AppStorage(ToolLocator.nodePathOverrideKey) private var nodeOverride = ""
     @AppStorage(ToolLocator.agentCorePathOverrideKey) private var coreOverride = ""
 
@@ -28,6 +29,14 @@ private struct GeneralSettings: View {
                 KeyboardShortcuts.Recorder("Open the launcher:", name: .toggleLauncher)
                 ShortcutClashNote(name: .toggleLauncher)
                 Text("Ask the assistant from anywhere, or type /code <project> <task> to start a coding session.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("Sessions") {
+                Picker("New sessions start in", selection: $startMode) {
+                    ForEach(PermissionModeOption.allCases) { Text($0.label).tag($0) }
+                }
+                Text("A session you continue keeps the mode it was last in, here or in another app. You can change it under the message field at any time.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

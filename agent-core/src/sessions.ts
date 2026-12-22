@@ -45,7 +45,7 @@ import { chatCommands, merged, projectCommands, type ChatCommand } from "./comma
 import { contextReport } from "./context.ts";
 import { defaultByName, settingsNameAModel } from "./defaultModel.ts";
 import { earlierMessages } from "./earlier.ts";
-import { datedByLastMessage, lastMessageId } from "./lastActivity.ts";
+import { datedByLastMessage, lastMessageId, lastPermissionMode } from "./lastActivity.ts";
 import { agentxServer, askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
 import { isReadOnlyConnectorTool, POLICY_INSTRUCTIONS, SessionPolicy, untrustedReminder } from "./policy.ts";
 import { handle, log, notify, request } from "./rpc.ts";
@@ -713,6 +713,8 @@ export function registerSessionHandlers(): void {
     const claude = p.sessionId ? await getSessionMessages(p.sessionId, { dir: p.dir }) : [];
     return inOrder(claude, chatgpt).slice(p.offset ?? 0);
   });
+
+  handle("sessions.mode", async (p: { sessionId: string }) => ({ permissionMode: await lastPermissionMode(p.sessionId) }));
 
   // From before Claude summed up the chat.
   handle("sessions.earlier", (p: { sessionId: string; before: string; shown: string[]; limit: number }) => earlierMessages(p));

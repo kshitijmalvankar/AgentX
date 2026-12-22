@@ -12,7 +12,7 @@ struct NewSessionSheet: View {
     @State private var problem: String?
     @FocusState private var isWriting: Bool
     @State private var modelChoice: String = ""
-    @State private var mode: PermissionModeOption = .default
+    @State private var mode: PermissionModeOption = .start()
     @State private var starting = false
     /// Work on it as a long task, until it's done.
     @State private var keepGoing = false
@@ -68,8 +68,9 @@ struct NewSessionSheet: View {
                     }
                 }
                 Picker("Permissions", selection: $mode) {
-                    ForEach(PermissionModeOption.allCases) { Text($0.label).tag($0) }
+                    ForEach(modes) { Text($0.label).tag($0) }
                 }
+                .onChange(of: modeWorks) { _, works in mode = works ? .start() : .default }
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -109,6 +110,10 @@ struct NewSessionSheet: View {
             if folder.isEmpty { folder = model.sessions.recentProjects.first ?? "" }
         }
     }
+
+    private var modes: [PermissionModeOption] { .init(PermissionModeOption.available(for: model.models.model(modelChoice), in: model.models)) }
+    /// Whether the mode new sessions start in works with the chosen model.
+    private var modeWorks: Bool { modes.contains(.start()) }
 
     private func chooseFolder() {
         let panel = NSOpenPanel()

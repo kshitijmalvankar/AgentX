@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lastMessageId } from "../src/lastActivity.ts";
+import { lastMessageId, lastPermissionMode } from "../src/lastActivity.ts";
 import { SessionPolicy } from "../src/policy.ts";
 
 const policy = () => new SessionPolicy({ home: "/Users/alex", cwd: "/Users/alex/Work", untrustedTools: { mcp__agentx__mail_recent: "your email" } });
@@ -64,4 +64,19 @@ test("Claude doesn't start before the app has checked its program", async (t) =>
   await call("security.configure", { claudePath: null });
   assert.match((await call("session.start", { cwd: tmpdir(), prompt: "hi" })).error?.message ?? "", /hasn't confirmed/);
   assert.deepEqual((await call("session.live")).result, []);
+});
+
+test("a session's last permission mode is found at the end of its file", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentx-mode-")), dir = join(root, "-Users-me");
+  try {
+    mkdirSync(dir);
+    const write = (name: string, ...entries: object[]) => writeFileSync(join(dir, `${name}.jsonl`), entries.map((e) => JSON.stringify(e)).join("\n") + "\n{cut");
+    write("a", { type: "user", permissionMode: "default" }, { type: "permission-mode", permissionMode: "auto" }, { type: "user", isSidechain: true, permissionMode: "plan" }, { type: "mode", mode: "normal" });
+    write("b", { type: "user", text: 'says "permissionMode"' });
+    assert.equal(await lastPermissionMode("a", root), "auto");
+    assert.equal(await lastPermissionMode("b", root), undefined);
+    assert.equal(await lastPermissionMode("missing", root), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
