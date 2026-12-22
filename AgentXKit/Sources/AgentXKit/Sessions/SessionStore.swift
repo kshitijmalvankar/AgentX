@@ -618,10 +618,11 @@ public final class SessionStore {
         _ = try? await client.call("session.close", ["handle": .string(handle)])
     }
 
+    /// Nil goes back to the default. A chat that already ran would otherwise continue on the model it had.
     public func setModel(_ model: String?, for c: Conversation) async {
-        c.model = model
+        c.model = model ?? (c.engine == .claude && (c.claudeId != nil || c.isLive) ? Conversation.defaultModel : nil)
         guard let handle = c.liveHandle else { return }
-        do { try await client.call("session.setModel", ["handle": .string(handle), "model": .optional(model)]) } catch { c.error = error.localizedDescription }
+        do { try await client.call("session.setModel", ["handle": .string(handle), "model": .optional(c.model)]) } catch { c.error = error.localizedDescription }
     }
 
     /// Effort and ultracode, for the running session right away or from the next message.

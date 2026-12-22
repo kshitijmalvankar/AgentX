@@ -15,6 +15,7 @@
 
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
+import { setTimeout } from "node:timers/promises";
 import {
   query,
   listSessions,
@@ -39,6 +40,7 @@ import { AsyncQueue } from "./asyncQueue.ts";
 import { codexService } from "./codex.ts";
 import { inOneList, inOrder, linkToClaude, listChats, readChat, type Row } from "./codexChats.ts";
 import { CodexSession } from "./codexSession.ts";
+import { defaultByName, settingsNameAModel } from "./defaultModel.ts";
 import { datedByLastMessage, lastMessageId } from "./lastActivity.ts";
 import { agentxServer, askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
 import { isReadOnlyConnectorTool, POLICY_INSTRUCTIONS, SessionPolicy, untrustedReminder } from "./policy.ts";
@@ -401,7 +403,7 @@ class LiveSession {
   }
 
   async setModel(model?: string): Promise<void> {
-    await this.q.setModel(model);
+    await this.q.setModel(isDefault(model) ? await usualModel(this.params.cwd) : model);
   }
 
   /**
@@ -530,6 +532,23 @@ export function toPermissionResult(answer: PermissionAnswer, suggestions: Parame
 }
 
 const live = new Map<string, LiveSession>();
+/** The name of the model Claude Code's list calls the default. */
+let listedDefault: Promise<string | undefined> | undefined;
+
+const isDefault = (model?: string | null): boolean => !model || model === "default";
+
+/** The model for a chat you chose none for; undefined leaves it to Claude Code. */
+async function usualModel(cwd: string): Promise<string | undefined> {
+  if (await settingsNameAModel(cwd)) return undefined;
+  listedDefault ??= withProbe(async (q) => defaultByName((await q.initializationResult()).models));
+  const asked = listedDefault;
+  // A chat never waits long for this: it starts anyway, on Claude Code's pick.
+  return Promise.race([asked, setTimeout(5000, undefined, { ref: false })]).catch((err) => {
+    if (listedDefault === asked) listedDefault = undefined;
+    log("default model unknown:", err instanceof Error ? err.message : String(err));
+    return undefined;
+  });
+}
 /** ChatGPT chats that are open (see codexSession.ts). */
 const liveChatGPT = new Map<string, CodexSession>();
 
@@ -591,9 +610,14 @@ export function registerSessionHandlers(): void {
   );
 
   // Account and plan usage from one short-lived Claude Code process (startup).
-  handle("account.snapshot", () =>
-    withProbe(async (q) => {
+  handle("account.snapshot", () => {
+    // A chat started meanwhile waits for this answer instead of asking again.
+    const model = Promise.withResolvers<string | undefined>();
+    model.promise.catch(() => {});
+    listedDefault = model.promise;
+    return withProbe(async (q) => {
       const init = await q.initializationResult();
+      model.resolve(defaultByName(init.models));
       let usage: unknown = null;
       try {
         usage = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
@@ -601,8 +625,11 @@ export function registerSessionHandlers(): void {
         log("usage unavailable:", err instanceof Error ? err.message : String(err));
       }
       return { account: init.account, models: init.models, usage };
-    }),
-  );
+    }).catch((err) => {
+      model.reject(err);
+      throw err;
+    });
+  });
 
   // Plan usage: ask a running session if there is one, otherwise start a short probe.
   handle("account.usage", () => {
@@ -639,7 +666,7 @@ export function registerSessionHandlers(): void {
     return inOrder(claude, chatgpt).slice(p.offset ?? 0);
   });
 
-  handle("session.start", (raw: StartParams) => {
+  handle("session.start", async (raw: StartParams) => {
     const p = withoutNulls(raw);
     if (p.engine === "chatgpt") {
       if (p.images?.length) throw new Error("Pictures can't be sent to ChatGPT from AgentX yet.");
@@ -650,6 +677,8 @@ export function registerSessionHandlers(): void {
       return { handle: chat.handle, sessionId: chat.sessionId };
     }
     if (!p.cwd) throw new Error("A working folder is required.");
+    // A chat that's continued keeps the model it had, unless you ask for another.
+    if (p.resume ? p.model === "default" : isDefault(p.model)) p.model = await usualModel(p.cwd) ?? p.model;
     const s = new LiveSession(p);
     live.set(s.handle, s);
     if (p.prompt?.trim()) s.send(p.prompt, p.images ?? []);

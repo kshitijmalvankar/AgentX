@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import AgentXKit
 
@@ -48,6 +49,31 @@ import Testing
         // And back again: only what came after ChatGPT's last answer.
         items += [item(.user("save the name in my notes")), item(.assistant("Saved."))]
         #expect(SharedChat.unseen(by: .chatgpt, started: true, in: items)?.text == "Me: save the name in my notes\n\nClaude: Saved.")
+    }
+
+    @Test func aChatYouContinueKeepsItsModelUntilYouChangeIt() async {
+        func answer(_ model: String, _ engine: ChatEngine = .claude) -> JSONValue {
+            var m: [String: JSONValue] = ["type": "assistant", "uuid": .string(UUID().uuidString), "message": ["model": .string(model), "content": "Hi."]]
+            if engine == .chatgpt { m["engine"] = "chatgpt" }
+            return .object(m)
+        }
+        let sessions = storeWithoutEngine(), c = chat()
+        #expect(c.currentModel == nil)
+        var told = false
+        withObservationTracking { _ = c.currentModel } onChange: { MainActor.assumeIsolated { told = true } }
+        c.loadHistory([said("hi", by: "user"), answer("claude-sonnet-5-6"), answer("gpt-6-sol", .chatgpt), answer("<synthetic>")])
+        #expect(c.currentModel == "claude-sonnet-5-6", "Claude's last real answer")
+        #expect(told, "the model menu follows once the chat has loaded")
+        #expect(sessions.startParameters(for: c, text: "x")["model"]?.string == nil, "nothing is asked for, so it stays as it is")
+
+        await sessions.setModel(nil, for: c)
+        #expect(c.currentModel == nil && sessions.startParameters(for: c, text: "x")["model"]?.string == "default", "choosing the default has to be said")
+        await sessions.setModel("haiku", for: c)
+        #expect(c.currentModel == "haiku" && sessions.startParameters(for: c, text: "x")["model"]?.string == "haiku")
+
+        let new = Conversation(id: "n", kind: .coding, sessionId: nil, cwd: "/tmp", title: "t")
+        await sessions.setModel(nil, for: new)
+        #expect(new.model == nil && new.currentModel == nil)
     }
 
     @Test func askingTheSameAgainGetsAFreshAnswer() throws {

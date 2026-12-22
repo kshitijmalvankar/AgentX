@@ -421,8 +421,8 @@ public final class AppModel {
 
     /// Change a chat's model or effort, and learn from it once per chat: the model AgentX chose was too small or too big.
     func change(_ c: Conversation, model: String?, effort: EffortOption?) async {
-        let plan = c.plan, before = strength(c.model, c.effort), after = strength(model, effort)
-        if model != c.model { await sessions.setModel(model, for: c) }
+        let plan = c.plan, before = strength(c.currentModel, c.effort), after = strength(model, effort)
+        if model != c.currentModel { await sessions.setModel(model, for: c) }
         if effort != c.effort { await sessions.setEffort(effort, ultracode: c.ultracode, for: c) }
         c.plan = nil   // from here on it's yours: AgentX doesn't change it, or count it again
         guard let plan, plan.question.isGeneral, c.engine == .claude, before != after else { return }

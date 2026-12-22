@@ -64,7 +64,14 @@ public final class Conversation: Identifiable {
 
     public var liveHandle: String?
     public var liveState: LiveState?
+    /// The model you chose, or the one its process reports. Nil in a new chat is the default; in one from
+    /// before it's the model that answered last, and "default" means you chose the default since.
     public var model: String?
+    /// Claude's model for the last answer on disk.
+    private var lastModel: String?
+    /// The model the next message goes to; nil for the default.
+    var currentModel: String? { model == Self.defaultModel ? nil : model ?? (engine == .claude && claudeId != nil ? lastModel : nil) }
+    static let defaultModel = "default"
     public var permissionMode: PermissionModeOption = .default
     /// The newest plan Claude proposed in this conversation (ExitPlanMode), and its file.
     public var latestPlan: (text: String, path: String?)? {
@@ -275,6 +282,8 @@ public final class Conversation: Identifiable {
     private func rememberHistory(_ messages: [JSONValue], count: Int) {
         historyCount = count
         if let uuid = messages.last?["uuid"]?.string { lastHistoryUUID = uuid }
+        let answer = messages.last { $0["type"]?.string == "assistant" && $0["engine"]?.string != ChatEngine.chatgpt.rawValue && !TranscriptBuilder.isFromClaudeCode($0) }
+        if let used = answer?["message"]?["model"]?.string { lastModel = used }
     }
 
     /// Free the transcript (it's reloaded from disk when shown again).

@@ -83,7 +83,8 @@ import Testing
         await app.sessions.send("and of Chile?", in: c)
         #expect(changes() == 0 && c.model == "haiku", "another quick one stays")
         await app.sessions.send("compare how both cities grew over four centuries", in: c)
-        #expect(changes() == 1 && c.model == nil)
+        #expect(changes() == 1 && c.currentModel == nil)
+        #expect(calls.first { $0.0 == "session.setModel" }?.1["model"]?.string == "default", "said out loud, or a chat that ran before would stay on the small one")
         await app.sessions.send("compare how both cities grew over five centuries", in: c)
         #expect(changes() == 1, "it moves up once")
 
