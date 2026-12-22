@@ -16,7 +16,9 @@ enum LibraryFolders {
     /// The one spelling of a path the Library uses: the real one, as the folder
     /// watcher reports it (`/var/…` is really `/private/var/…`), even for a
     /// file that was just deleted.
-    static func canonical(_ path: String) -> String {
+    static func canonical(_ path: String) -> String { resolve(path, links: 0) }
+
+    private static func resolve(_ path: String, links: Int) -> String {
         let path = URL(fileURLWithPath: path).standardizedFileURL.path
         // realpath, not resolvingSymlinksInPath: that one strips /private again.
         func real(_ p: String) -> String? {
@@ -25,9 +27,13 @@ enum LibraryFolders {
             return String(cString: resolved)
         }
         if let resolved = real(path) { return resolved }
+        // A link to something that isn't there (yet): where it points.
+        if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path), links < 20 {
+            return resolve(target.hasPrefix("/") ? target : ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(target), links: links + 1)
+        }
         // Deleted: resolve the folder it was in.
         let parent = (path as NSString).deletingLastPathComponent
-        if parent != path, parent != "/" { return (canonical(parent) as NSString).appendingPathComponent((path as NSString).lastPathComponent) }
+        if parent != path, parent != "/" { return (resolve(parent, links: links) as NSString).appendingPathComponent((path as NSString).lastPathComponent) }
         return path
     }
 

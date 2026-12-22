@@ -9,15 +9,24 @@
 //   Unattended runs (schedules, triggers) start tainted.
 // - Egress guard: while tainted, tools that can carry data off the Mac or
 //   plant instructions for later (WebFetch, opening URLs, the clipboard,
-//   memory) always ask the user, even if a settings rule allows them.
+//   memory, shell commands that reach the network, any built-in tool not known
+//   to be harmless) always ask the user, even if a settings rule allows them.
 // - Path guard: credentials and other secrets on disk are denied outright.
+// - Startup guard: changing what runs by itself (login items, shell startup
+//   files, Git hooks, Claude Code's and AgentX's own settings) always asks.
 // - Rate limit: a burst of risky actions in an unattended run is stopped.
 //
-// Everything here is pure (no SDK calls) so it can be unit-tested; sessions.ts
-// wires it into the SDK's PreToolUse / PostToolUse hooks and canUseTool.
+// Nothing here calls the SDK, so it can be unit-tested; sessions.ts wires it
+// into the SDK's PreToolUse / PostToolUse hooks and canUseTool. Shell commands
+// are read in shellGuard.ts.
 
-import { realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import {
+  SENSITIVE_PATH_RULES, absolutePath, displayPath, isInside, realPath, resolvedCandidates, runsByItself, secretsInside, sensitivePathReason,
+} from "./pathRules.ts";
+import { checkCommand, maySendData } from "./shellGuard.ts";
 
 /** Tools that can send data somewhere or leave instructions behind. Ask while tainted. */
 export const EGRESS_TOOLS = new Set([
@@ -28,26 +37,58 @@ export const EGRESS_TOOLS = new Set([
   "mcp__agentx__ui_type",
 ]);
 
+/** Built-in tools that can't send anything: they read, plan, or change files under Claude Code's own rules. Any other asks while tainted. */
+const HARMLESS_BUILTINS = new Set([
+  "Read", "Glob", "Grep", "LS", "NotebookRead", "LSP", "WebSearch", "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash",
+  "TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskOutput", "TaskStop", "BashOutput", "KillShell", "KillBash",
+  "Agent", "Task", "Workflow", "Skill", "SlashCommand", "ToolSearch", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
+  "EnterWorktree", "ExitWorktree", "ListMcpResourcesTool", "CronList", "ReportFindings", "StructuredOutput", "ListAgents",
+]);
+
+/** Their own tool calls aren't in the conversation's messages. */
+const RUNS_HELPERS = new Set(["Agent", "Task", "Workflow"]);
+
+/** Reads what a connected tool holds (a page, a file): like its read-only tools. */
+const READS_CONNECTOR = new Set(["ReadMcpResourceTool", "ReadMcpResourceDirTool"]);
+
+/** Tools that change files, and which of their arguments say where. */
+const WRITES: Record<string, string[]> = {
+  Write: ["file_path"], Edit: ["file_path"], MultiEdit: ["file_path"], NotebookEdit: ["notebook_path", "file_path"],
+  mcp__agentx__files_move: ["from", "to"],
+};
+
 /**
  * Files that run code or load the web when opened (apps, scripts, installers, web pages,
  * link files): opening one can carry data out, so it asks while tainted.
  */
-const RUNS_OR_LOADS = /\.(app|command|sh|bash|zsh|csh|tool|terminal|pkg|mpkg|dmg|workflow|action|scpt|scptd|applescript|osax|jar|py|rb|pl|php|js|mjs|html?|xhtml|svg|webarchive|webloc|inetloc|url|fileloc|shortcut|mobileconfig|prefpane|saver|kext|plugin|bundle|xpc)\/?$/i;
+const RUNS_OR_LOADS = /\.(app|command|sh|bash|zsh|csh|tool|terminal|pkg|mpkg|dmg|workflow|action|scpt|scptd|applescript|osax|jar|py|rb|pl|php|js|mjs|html?|xhtml|svg|webarchive|webloc|inetloc|vncloc|ftploc|afploc|mailloc|atloc|nslloc|newsloc|url|fileloc|docm|dotm|xlsm|xltm|pptm|shortcut|mobileconfig|prefpane|saver|kext|plugin|bundle|xpc)\/?$/i;
 
 /**
  * Whether apps_open only opens something on this Mac that can't send data anywhere: an
  * app by name ("Safari"), or a document, picture or folder by its path. Not a web address
  * or other URL, and not a file that runs code or loads the web.
  */
-export function opensOnlyLocally(input: unknown): boolean {
+export function opensOnlyLocally(input: unknown, home = homedir()): boolean {
   const target = String((input as Record<string, unknown> | undefined)?.target ?? "").trim();
-  if (!target) return false;
+  if (!target || target.startsWith("//")) return false;   // //server/share
   let path = target;
   if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
     if (!/^file:\/\//i.test(target)) return false;   // a web page, mailto:, another app's link…
-    try { path = decodeURIComponent(new URL(target).pathname); } catch { return false; }
+    try {
+      const url = new URL(target);
+      if (url.host && url.host !== "localhost") return false;   // a file on a server
+      path = decodeURIComponent(url.pathname);
+    } catch { return false; }
   }
-  return !RUNS_OR_LOADS.test(path);
+  if (RUNS_OR_LOADS.test(path)) return false;
+  if (!/^[~/]/.test(path)) return true;   // an app's name
+  // What a link really opens, and a program without an extension.
+  const real = realPath(absolutePath(path, home, home));
+  if (RUNS_OR_LOADS.test(real)) return false;
+  try {
+    const info = statSync(real);
+    return !(info.isFile() && (info.mode & 0o111) !== 0 && !/\.[^/.]+$/.test(basename(real)));
+  } catch { return true; }
 }
 
 /** Built-in tools whose results are untrusted, and what to call them. */
@@ -56,6 +97,7 @@ const BUILTIN_SOURCES: Record<string, string> = {
   WebSearch: "web search results",
   // An approved command can print anything (curl, cat of a download, …).
   Bash: "a shell command's output",
+  Monitor: "a shell command's output",
 };
 
 /** MCP tools from your own Claude Code settings (not AgentX's): their results are untrusted and they may send data. */
@@ -76,57 +118,14 @@ export function isReadOnlyConnectorTool(toolName: string): boolean {
   return /^(list|get|search|read|find|query|fetch|lookup|view|describe|count|check)([_-]|[A-Z]|$)/.test(action);
 }
 
-/**
- * Folders full of secrets. Content searches (Grep) may not run over a folder
- * that contains one of these: searching your whole home folder for
- * "PRIVATE KEY" would otherwise read your keys line by line.
- */
-const SENSITIVE_DIRS = [
-  "~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gh", "~/.config/gcloud", "~/.azure", "~/.kube", "~/.docker",
-  "~/.claude", "~/Library/Keychains", "~/Library/Cookies", "~/Library/Messages", "~/Library/Mail", "~/Library/Safari",
-  "~/Library/Application Support/Google/Chrome", "~/Library/Application Support/Firefox",
-];
+/** Left out of every content search of a folder: Claude Code's Grep reads hidden files too. */
+const SEARCH_EXCLUSIONS = ["!.env", "!.env.*", "!*.pem", "!*.p12", "!*.pfx", "!*.keystore", "!*.jks", "!id_rsa*", "!id_dsa*", "!id_ecdsa*", "!id_ed25519*"];
 
 /** Tools that read files: their results are untrusted unless the file is in a trusted folder. */
 const FILE_READ_TOOLS = new Set(["Read", "Grep", "NotebookRead"]);
 
 /** Tools whose path arguments the path guard checks. */
-const PATH_KEYS = ["file_path", "notebook_path", "path", "from", "to", "destination", "source", "folder", "file"];
-
-/** Secrets on disk. Matched against the absolute, normalized path (with ~ for the home folder). */
-export const SENSITIVE_PATH_RULES: { pattern: RegExp; label: string }[] = [
-  { pattern: /^~\/\.ssh(\/|$)/, label: "SSH keys" },
-  { pattern: /^~\/\.aws(\/|$)/, label: "AWS credentials" },
-  { pattern: /^~\/\.gnupg(\/|$)/, label: "GPG keys" },
-  { pattern: /^~\/\.config\/gh(\/|$)/, label: "GitHub CLI login" },
-  { pattern: /^~\/\.config\/gcloud(\/|$)/, label: "Google Cloud credentials" },
-  { pattern: /^~\/\.azure(\/|$)/, label: "Azure credentials" },
-  { pattern: /^~\/\.netrc$/, label: "saved logins (.netrc)" },
-  { pattern: /^~\/\.docker\/config\.json$/, label: "Docker login" },
-  { pattern: /^~\/\.kube(\/|$)/, label: "Kubernetes credentials" },
-  { pattern: /^~\/\.npmrc$/, label: "npm token" },
-  { pattern: /^~\/\.pypirc$/, label: "PyPI token" },
-  { pattern: /^~\/\.git-credentials$/, label: "saved Git passwords" },
-  { pattern: /^~\/Library\/Keychains(\/|$)/, label: "the Keychain" },
-  { pattern: /^~\/Library\/Cookies(\/|$)/, label: "browser cookies" },
-  { pattern: /^~\/Library\/Messages(\/|$)/, label: "Messages history" },
-  { pattern: /^~\/Library\/Mail(\/|$)/, label: "Mail's database" },
-  { pattern: /^~\/Library\/Safari(\/|$)/, label: "Safari's data" },
-  { pattern: /^~\/Library\/Application Support\/(Google\/Chrome|BraveSoftware|Microsoft Edge|Arc|Firefox|Vivaldi)(\/|$)/, label: "a browser profile" },
-  { pattern: /^~\/Library\/Containers\/com\.apple\.Safari(\/|$)/, label: "Safari's data" },
-  { pattern: /^~\/Library\/Group Containers\/[^/]*\.(1password|com\.1password)[^/]*(\/|$)/i, label: "a password manager" },
-  { pattern: /^~\/\.claude\/\.credentials\.json$/, label: "Claude Code's login" },
-  { pattern: /^~\/\.claude\.json$/, label: "Claude Code's account file" },
-  { pattern: /^~\/Library\/Application Support\/AgentX( Dev)?\/(route-token|activity\.jsonl)$/, label: "AgentX's security files" },
-  { pattern: /(^|\/)\.env(\.[^/]*)?$/, label: "an .env file" },
-  // Not every .key file: Keynote documents use that extension too.
-  { pattern: /\.(pem|p12|pfx|keystore|jks)$/i, label: "a private key or certificate" },
-  { pattern: /(^|\/)[^/]*(private|server|tls|ssl|signing)[^/]*\.key$/i, label: "a private key" },
-  { pattern: /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/, label: "an SSH key" },
-];
-
-/** Words in a shell command that point at the same secrets. */
-const SENSITIVE_COMMAND = /(~|\$HOME|\/Users\/[^/\s]+)\/(\.ssh|\.aws|\.gnupg|\.netrc|\.config\/gh|\.git-credentials|Library\/Keychains|Library\/Cookies|\.claude\/\.credentials)|\bsecurity\s+(find|dump)-(generic|internet)?-?password|\bsecurity\s+dump-keychain/;
+const PATH_KEYS = ["file_path", "filePath", "filepath", "notebook_path", "path", "paths", "from", "to", "destination", "source", "folder", "file", "files", "uri"];
 
 export type PolicyOptions = {
   home: string;
@@ -151,7 +150,8 @@ export type PolicyOptions = {
 };
 
 export type PreDecision =
-  | { decision: "allow-default" }
+  /** `updatedInput`: run it with this input instead. */
+  | { decision: "allow-default"; updatedInput?: Record<string, unknown> }
   /** You chose Always Allow for this read-only connector tool: no ask from AgentX or from Claude Code. */
   | { decision: "allow"; reason: string }
   | { decision: "ask"; reason: string }
@@ -160,47 +160,6 @@ export type PreDecision =
 /** At most this many risky actions per window before an unattended session is stopped. */
 export const RATE_LIMIT = { count: 5, windowMs: 10 * 60 * 1000 };
 
-/** Replace the home folder with ~ so rules read the same on every Mac. */
-export function displayPath(path: string, home: string): string {
-  const abs = normalize(path);
-  return abs === home ? "~" : abs.startsWith(home + "/") ? "~" + abs.slice(home.length) : abs;
-}
-
-/** Turn a tool's path argument into an absolute path (relative ones are relative to cwd). */
-export function absolutePath(raw: string, home: string, cwd: string): string {
-  const expanded = raw === "~" ? home : raw.startsWith("~/") ? home + raw.slice(1) : raw;
-  return isAbsolute(expanded) ? normalize(expanded) : resolve(cwd, expanded);
-}
-
-/**
- * The path itself plus where it really points, so a symlink like
- * ~/Desktop/keys -> ~/.ssh can't sneak past the rules.
- */
-export function resolvedCandidates(abs: string): string[] {
-  const out = new Set([abs]);
-  try {
-    out.add(realpathSync(abs));
-  } catch {
-    // Doesn't exist (yet): check where its folder really is.
-    try {
-      out.add(join(realpathSync(dirname(abs)), basename(abs)));
-    } catch {
-      // Folder doesn't exist either; the plain path is all there is.
-    }
-  }
-  return [...out];
-}
-
-/** Why this path is off-limits, or undefined if it's fine. */
-export function sensitivePathReason(path: string, home: string, exceptions: string[] = []): string | undefined {
-  const shown = displayPath(path, home);
-  for (const exception of exceptions) {
-    const e = displayPath(absolutePath(exception, home, home), home);
-    if (shown === e || shown.startsWith(e.endsWith("/") ? e : e + "/")) return undefined;
-  }
-  return SENSITIVE_PATH_RULES.find((r) => r.pattern.test(shown))?.label;
-}
-
 /** Path-like string arguments of a tool call. */
 export function pathArguments(toolName: string, input: unknown): string[] {
   if (!input || typeof input !== "object") return [];
@@ -208,18 +167,26 @@ export function pathArguments(toolName: string, input: unknown): string[] {
   const out: string[] = [];
   for (const key of PATH_KEYS) {
     const v = record[key];
-    if (typeof v === "string" && v.trim()) out.push(v.trim());
+    for (const one of Array.isArray(v) ? v : [v]) {
+      if (typeof one !== "string" || !one.trim()) continue;
+      const path = one.trim();
+      if (!/^file:\/\//i.test(path)) out.push(path);
+      else try { out.push(decodeURIComponent(new URL(path).pathname)); } catch { out.push(path.slice("file://".length)); }
+    }
   }
-  // Glob patterns can name a folder too ("~/.ssh/*").
-  if (toolName === "Glob" && typeof record.pattern === "string" && /^(~|\/)/.test(record.pattern)) {
-    out.push(record.pattern.replace(/[*?[{].*$/, "") || "/");
+  // Glob patterns can name a folder too ("~/.ssh/*", or ".ssh/*" in your home folder).
+  if (toolName === "Glob" && typeof record.pattern === "string") {
+    const fixed = record.pattern.replace(/[*?[{].*$/, "");
+    if (/^(~|\/)/.test(record.pattern)) out.push(fixed || "/");
+    else if (fixed) out.push(typeof record.path === "string" && record.path.trim() ? join(record.path.trim(), fixed) : fixed);
   }
   return out;
 }
 
-function isInside(path: string, root: string): boolean {
-  const r = normalize(root);
-  return path === r || path.startsWith(r.endsWith("/") ? r : r + "/");
+/** Whether a search's file filter asks for secrets by name (".env*", "*.pem"). */
+function globNamesSecrets(glob: string): boolean {
+  return glob.split(/[\s,{}]+/).filter((g) => g && !g.startsWith("!"))
+    .some((g) => SENSITIVE_PATH_RULES.some((r) => (r.byName || r.label === "an SSH key") && r.pattern.test(g.replace(/[*?]+$/, "").replace(/[*?]/g, ""))));
 }
 
 /** One session's policy state. */
@@ -248,31 +215,53 @@ export class SessionPolicy {
         if (reason) return { decision: "deny", reason: `AgentX blocks access to ${reason} (${displayPath(candidate, home)}). Don't try another way to reach it.` };
       }
     }
-    if (toolName === "Bash" && input && typeof input === "object") {
-      const command = String((input as Record<string, unknown>).command ?? "");
-      if (SENSITIVE_COMMAND.test(command)) {
-        return { decision: "deny", reason: "AgentX blocks commands that read credentials, keys or the Keychain." };
-      }
+    const startup = (WRITES[toolName] ?? []).map((key) => (input as Record<string, unknown> | undefined)?.[key])
+      .filter((v) => typeof v === "string").flatMap((v) => resolvedCandidates(absolutePath(v, home, cwd))).find((p) => runsByItself(p, home));
+    if (startup) return { decision: "ask", reason: startupReason(displayPath(startup, home)) };
+    // Bash, and any other built-in tool that runs a command (Monitor).
+    const command = (input as Record<string, unknown> | undefined)?.command;
+    if (typeof command === "string" && !toolName.startsWith("mcp__")) {
+      const found = checkCommand(command, { home, cwd, exceptions: pathExceptions });
+      if (found) return found;
+      if (this.taint && maySendData(command)) return { decision: "ask", reason: this.egressReason };
     }
+    let updatedInput: Record<string, unknown> | undefined;
     if (toolName === "Grep") {
       const searched = pathArguments(toolName, input).map((p) => absolutePath(p, home, cwd));
-      for (const folder of searched.length ? searched : [cwd]) {
-        const shown = displayPath(folder, home);
-        const inside = SENSITIVE_DIRS.find((d) => shown === "/" || d.startsWith(shown.endsWith("/") ? shown : shown + "/"));
+      for (const folder of (searched.length ? searched : [cwd]).flatMap(resolvedCandidates)) {
+        const inside = secretsInside(folder, home);
         if (inside) {
-          return { decision: "deny", reason: `AgentX doesn't search ${shown} because it contains ${inside}, where credentials live. Search a more specific folder.` };
+          return { decision: "deny", reason: `AgentX doesn't search ${displayPath(folder, home)} because it contains ${inside}, where credentials live. Search a more specific folder.` };
         }
+      }
+      const glob = String((input as Record<string, unknown> | undefined)?.glob ?? "").trim();
+      const excepted = pathExceptions?.length ? (searched.length ? searched : [cwd]).some((f) => pathExceptions.some((e) => isInside(absolutePath(e, home, home), f) || isInside(f, absolutePath(e, home, home)))) : false;
+      if (!excepted) {
+        if (globNamesSecrets(glob)) return { decision: "deny", reason: "AgentX doesn't search .env files, keys or certificates." };
+        updatedInput = { ...(input as Record<string, unknown>), glob: [glob, ...SEARCH_EXCLUSIONS].filter(Boolean).join(" ") };
       }
     }
     if (this.isTrusted(toolName)) {
       return { decision: "allow", reason: "You always allow this connected tool (Settings → Security)." };
     }
-    // Opening a document or an app can't send anything: only web addresses and files that run code or load the web ask.
-    const opensLocally = toolName === "mcp__agentx__apps_open" && opensOnlyLocally(input);
-    if (this.taint && !opensLocally && (EGRESS_TOOLS.has(toolName) || isForeignMcpTool(toolName))) {
-      return { decision: "ask", reason: `This conversation read untrusted content (${this.taint}), so AgentX asks before anything that could send data out.` };
+    if (toolName === "mcp__agentx__apps_open" && /^\s*(shortcuts|workflow):/i.test(String((input as Record<string, unknown> | undefined)?.target ?? ""))) {
+      return { decision: "ask", reason: "This link runs a Shortcut, so AgentX asks first." };
     }
-    return { decision: "allow-default" };
+    if (this.taint && this.maySend(toolName, input)) return { decision: "ask", reason: this.egressReason };
+    return updatedInput ? { decision: "allow-default", updatedInput } : { decision: "allow-default" };
+  }
+
+  private get egressReason(): string {
+    return `This conversation read untrusted content (${this.taint}), so AgentX asks before anything that could send data out.`;
+  }
+
+  /** Whether this tool could carry data off the Mac, or plant instructions for later. */
+  private maySend(toolName: string, input: unknown): boolean {
+    // Opening a document or an app can't send anything: only web addresses and files that run code or load the web ask.
+    if (toolName === "mcp__agentx__apps_open") return !opensOnlyLocally(input, this.opts.home);
+    if (EGRESS_TOOLS.has(toolName) || isForeignMcpTool(toolName)) return true;
+    if (READS_CONNECTOR.has(toolName)) return !(this.opts.trustConnectorReads?.() ?? false);
+    return !toolName.startsWith("mcp__") && !HARMLESS_BUILTINS.has(toolName);
   }
 
   /** After a tool ran: does its result make the session untrusted? Returns the new reason, if it changed. */
@@ -283,17 +272,42 @@ export class SessionPolicy {
     return source;
   }
 
+  /**
+   * What outside content a conversation read before this process resumed it, or undefined. Its messages say which
+   * tools ran and what AgentX shared. When Claude Code has summed up an earlier part, that part counts as outside.
+   */
+  taintIn(messages: readonly { type: string; message: unknown }[]): string | undefined {
+    for (const { message } of messages) {
+      const content = (message as { content?: unknown } | undefined)?.content;
+      for (const block of typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : []) {
+        if (block?.type === "tool_use" && typeof block.name === "string") {
+          const source = RUNS_HELPERS.has(block.name) ? "what a helper agent read" : this.untrustedSource(block.name, block.input);
+          if (source) return source;
+        } else if (block?.type === "text" && typeof block.text === "string") {
+          const source = /<untrusted source="([^"]{1,200})">/.exec(block.text)?.[1];
+          if (source) return source;
+          if (block.text.startsWith("This session is being continued from a previous conversation")) return "an earlier part of this conversation";
+        }
+      }
+    }
+    return undefined;
+  }
+
   /** What makes this tool's result untrusted, or undefined. */
   untrustedSource(toolName: string, input: unknown): string | undefined {
     if (BUILTIN_SOURCES[toolName]) return BUILTIN_SOURCES[toolName];
     const mac = this.opts.untrustedTools?.[toolName];
     if (mac) return mac;
     if (isForeignMcpTool(toolName)) return `a connected tool (${toolName.split("__")[1] ?? "MCP"})`;
+    if (READS_CONNECTOR.has(toolName)) return "a connected tool";
+    if (!toolName.startsWith("mcp__") && !HARMLESS_BUILTINS.has(toolName)) return `what ${toolName} returned`;
     if (FILE_READ_TOOLS.has(toolName)) {
       const { home, cwd, trustedRoots = [] } = this.opts;
       const paths = pathArguments(toolName, input).map((p) => absolutePath(p, home, cwd));
       if (paths.length === 0) paths.push(cwd);
-      const outside = paths.find((p) => ![cwd, ...trustedRoots].some((root) => isInside(p, root)));
+      const roots = [cwd, ...trustedRoots].flatMap(resolvedCandidates);
+      // Where it really is: a link in a project can point to Downloads.
+      const outside = paths.find((p) => !roots.some((root) => isInside(realPath(p), root)));
       if (outside) return `a file outside your projects (${displayPath(outside, home)})`;
     }
     return undefined;
@@ -329,10 +343,17 @@ export class SessionPolicy {
   }
 }
 
+const HIDDEN = "[\\s\\u00ad\\u200b-\\u200f\\u2060-\\u2064\\ufeff]{0,8}";
+const FRAME_TAG = new RegExp(`[<＜]${HIDDEN}[/／]?${HIDDEN}${[..."untrusted"].join(HIDDEN)}(?![a-z])(?:[^<>＜＞]*[>＞])?`, "gi");
+
+function startupReason(shown: string): string {
+  return `This changes what runs by itself on your Mac (${shown}), so AgentX always asks.`;
+}
+
 /** Wrap untrusted text so Claude treats it as data. */
 export function frameUntrusted(source: string, text: string): string {
-  // Neutralize anything that looks like our own closing tag.
-  const safe = text.replace(/<\/?untrusted[^>]*>/gi, "[tag removed]");
+  // Neutralize anything that looks like our own tags: with spaces or invisible characters, without its ">", or full-width.
+  const safe = text.replace(FRAME_TAG, "[tag removed]");
   return `<untrusted source="${source.replace(/"/g, "'")}">\n${safe}\n</untrusted>`;
 }
 

@@ -79,10 +79,17 @@ public struct ScreenContext: Equatable, Sendable {
 
     /// Shorten, and neutralize anything that could close the untrusted block early.
     static func clean(_ text: String, _ limit: Int) -> String {
-        var t = text.replacingOccurrences(of: #"</?\s*untrusted[^>]*>"#, with: "[tag removed]", options: [.regularExpression, .caseInsensitive])
+        // Also a tag with spaces or invisible characters in it, without its ">", or full-width. Same as frameUntrusted in agent-core.
+        var t = frameTag.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "[tag removed]")
         if t.count > limit { t = String(t.prefix(limit)) + "…" }
         return t
     }
+
+    private static let frameTag: NSRegularExpression = {
+        let hidden = #"[\s\u00ad\u200b-\u200f\u2060-\u2064\ufeff]{0,8}"#
+        let name = "untrusted".map(String.init).joined(separator: hidden)
+        return try! NSRegularExpression(pattern: "[<＜]\(hidden)[/／]?\(hidden)\(name)(?![a-z])(?:[^<>＜＞]*[>＞])?", options: [.caseInsensitive])
+    }()
 
     static let blockStart = "(What was on my screen when I asked; use it if it's relevant.)\n<untrusted source=\"what's on the user's screen\">"
 

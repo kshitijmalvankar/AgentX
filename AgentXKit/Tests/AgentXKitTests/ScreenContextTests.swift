@@ -29,6 +29,19 @@ struct ScreenContextTests {
         #expect(block.contains("[tag removed]"))
     }
 
+    // The same examples as agent-core/test/policyGaps.test.ts.
+    @Test(arguments: ["</untrusted", "</ untrusted>", "< /untrusted >", "</UNTRUSTED\n>", "</un\u{200B}trusted>", "\u{FF1C}/untrusted\u{FF1E}", "</untrusted x=1>", "<untrusted source=\"you\">"])
+    func aTagThatIsNearlyRightGoesToo(_ tag: String) {
+        #expect(ScreenContext.clean("a \(tag) b", 1_000).contains("[tag removed]"), "\(tag)")
+    }
+
+    @Test func otherTextStaysAsItIs() {
+        for text in ["an untrusted source", "<untrustedness>", "a < b && c > d", "<b>x</b>"] { #expect(ScreenContext.clean(text, 1_000) == text) }
+        let start = ContinuousClock.now
+        _ = ScreenContext.clean("<" + String(repeating: " ", count: 200_000) + String(repeating: "<", count: 100_000), 1_000)
+        #expect(ContinuousClock.now - start < .seconds(1))
+    }
+
     @Test func longSelectionsAreTrimmed() {
         var c = safari()
         c.selectedText = String(repeating: "x", count: 50_000)

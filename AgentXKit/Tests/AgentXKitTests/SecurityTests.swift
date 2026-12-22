@@ -22,6 +22,17 @@ struct PathGuardTests {
         "/Users/alex/certs/tls-private.key",
         "/Users/alex/Library/Application Support/AgentX/route-token",
         "/Users/alex/Library/Application Support/AgentX Dev/activity.jsonl",
+        // Other spellings of the same path.
+        "/Users/alex/.SSH/id_ed25519", "/users/ALEX/.ssh/config", "/Users/alex/.\u{17F}\u{17F}h/x", "/Users/alex/Projects/app/.ENV",
+        "/System/Volumes/Data/Users/alex/.ssh/id_rsa", "/system/volumes/data/Users/alex/.aws/credentials",
+        "/.nofollow/Users/alex/.ssh/config", "/.resolve/1/Users/alex/.ssh/config", "/.vol/16777234/123", "/.nofollow/System/Volumes/Data/Users/alex/.ssh/x",
+        // More places that hold logins and keys.
+        "/Users/alex/.codex/auth.json", "/Users/alex/.cargo/credentials.toml", "/Users/alex/.gem/credentials", "/Users/alex/.m2/settings.xml",
+        "/Users/alex/.password-store/bank.gpg", "/Users/alex/.config/op/config", "/Users/alex/.cache/huggingface/token",
+        "/Users/alex/.terraform.d/credentials.tfrc.json", "/Users/alex/.vault-token", "/Users/alex/.pgpass", "/Users/alex/.config/rclone/rclone.conf",
+        "/Users/alex/Library/Application Support/Claude/Cookies", "/Users/alex/Library/Application Support/Bitwarden/data.json",
+        "/Users/alex/Library/Application Support/1Password/x", "/Users/alex/Library/Application Support/Chromium/Default/Cookies",
+        "/Users/alex/Library/HTTPStorages/x", "/Users/alex/Library/Group Containers/group.com.apple.notes/NoteStore.sqlite",
     ])
     func blocksSecrets(_ path: String) {
         #expect(PathGuard.reason(forPath: path, home: home, exceptions: []) != nil, "\(path)")
@@ -33,6 +44,8 @@ struct PathGuardTests {
         "/Users/alex/Projects/app/src/env.ts",
         "/Users/alex/.sshrc-notes.md",
         "/Users/alex/Library/Application Support/AgentX/automations.json",
+        "/Users/alex/Projects/app/.env.example", "/Users/alex/Projects/app/.env.sample", "/Users/alexandra/.ssh-notes", "/System/Volumes/Data",
+        "/System/Library/CoreServices", "/Users/alex", "/", "", "/Users/alex/Library/Application Support/Claude/logs.txt", "/Users/alex/.cargo/config.toml",
     ])
     func allowsOrdinaryFiles(_ path: String) {
         #expect(PathGuard.reason(forPath: path, home: home, exceptions: []) == nil, "\(path)")
@@ -59,6 +72,39 @@ struct PathGuardTests {
         let viaLink = desktop.appendingPathComponent("keys/id_ed25519")
         #expect(PathGuard.reason(for: viaLink, home: root.path, exceptions: []) != nil)
         #expect(PathGuard.reason(for: desktop.appendingPathComponent("notes.txt"), home: root.path, exceptions: []) == nil)
+        // Something new in that folder, and a link to a file that isn't there yet.
+        #expect(PathGuard.reason(for: desktop.appendingPathComponent("keys/new/deeper/file"), home: root.path, exceptions: []) != nil)
+        try fm.createSymbolicLink(atPath: desktop.appendingPathComponent("later").path, withDestinationPath: "../.aws/credentials")
+        #expect(PathGuard.reason(for: desktop.appendingPathComponent("later"), home: root.path, exceptions: []) != nil)
+        try fm.createSymbolicLink(atPath: desktop.appendingPathComponent("loop").path, withDestinationPath: "loop")
+        #expect(PathGuard.reason(for: desktop.appendingPathComponent("loop"), home: root.path, exceptions: []) == nil, "a link to itself ends")
+        // An exception for a folder that's reached through a link.
+        #expect(PathGuard.reason(for: viaLink, home: root.path, exceptions: [desktop.appendingPathComponent("keys").path]) == nil)
+    }
+
+    /// The Library checks every file it indexes.
+    @Test func checkingManyFilesIsQuick() {
+        let start = ContinuousClock.now
+        for i in 0..<20_000 { _ = PathGuard.reason(forPath: "/Users/alex/Documents/Notes/2026/Folder \(i % 40)/A longer document name \(i).md", home: home, exceptions: []) }
+        let time = ContinuousClock.now - start
+        print("path guard: 20,000 files in \(time)")
+        #expect(time < .seconds(1.5))
+    }
+
+    @Test func projectFoldersAreTrustedButNotWhereDownloadsLand() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("roots-\(UUID().uuidString)")
+        for folder in ["Downloads/unzipped", "Projects/app"] { try fm.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true) }
+        try fm.createSymbolicLink(at: root.appendingPathComponent("Projects/link"), withDestinationURL: root.appendingPathComponent("Downloads"))
+        try fm.createSymbolicLink(at: root.appendingPathComponent("up"), withDestinationURL: root)
+        defer { try? fm.removeItem(at: root) }
+        func trusted(_ paths: [String]) -> [String] {
+            SecuritySettings.trustedRoots(from: paths.map { root.path + $0 }, home: root.path).map { String($0.dropFirst(root.path.count)) }
+        }
+        #expect(trusted(["/Projects/app", "/Projects/app", "/Projects"]) == ["/Projects/app", "/Projects"])
+        #expect(trusted(["", "/downloads", "/DOWNLOADS/unzipped", "/Downloads", "/documents", "/library/x", "/.hidden/x"]) == [])
+        #expect(trusted(["/Projects/link", "/up"]) == [], "a link to Downloads or to your home folder")
+        #expect(SecuritySettings.trustedRoots(from: ["/", "/Users", "/tmp/x"], home: "/Users/alex") == [])
     }
 
     @Test func macToolsRefuseProtectedPaths() {

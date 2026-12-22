@@ -225,7 +225,9 @@ class LiveSession {
         hooks: [async (input) => {
           const i = input as PreToolUseHookInput;
           const d = policy.beforeTool(i.tool_name, i.tool_input);
-          if (d.decision === "allow-default") return {};
+          if (d.decision === "allow-default") {
+            return d.updatedInput ? { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: d.updatedInput } } : {};
+          }
           // Trusted connector tool: allow outright, so Claude Code doesn't ask either.
           if (d.decision === "allow") {
             return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: d.reason } };

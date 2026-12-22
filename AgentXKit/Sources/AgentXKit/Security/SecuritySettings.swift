@@ -38,13 +38,20 @@ enum SecuritySettings {
     /// never count, even if you once started a session there.
     static func trustedRoots(from projects: [String], home: String) -> [String] {
         let home = home.hasSuffix("/") ? String(home.dropLast()) : home
-        let broad = Set(["", "/Desktop", "/Documents", "/Downloads", "/Library", "/Public", "/Movies", "/Music", "/Pictures"].map { home + $0 })
-        let neverUnder = ["/Downloads/", "/Library/", "/."].map { home + $0 }
+        // In any letter case: "downloads" is Downloads.
+        let broad: Set = ["~", "~/desktop", "~/documents", "~/downloads", "~/library", "~/public", "~/movies", "~/music", "~/pictures"]
+        let neverUnder = ["~/downloads/", "~/library/", "~/."]
+        func isNarrow(_ path: String, home: String) -> Bool {
+            let shown = PathGuard.display(path, home: home).lowercased()
+            return !broad.contains(shown) && !neverUnder.contains { shown.hasPrefix($0) } && !(home + "/").lowercased().hasPrefix(shown.hasSuffix("/") ? shown : shown + "/")
+        }
+        let realHome = LibraryFolders.canonical(home)
         var seen = Set<String>()
         return projects
             .map { ($0 as NSString).standardizingPath }
             .filter { path in
-                path.hasPrefix(home + "/") && !broad.contains(path) && !neverUnder.contains { path.hasPrefix($0) }
+                PathGuard.display(path, home: home).hasPrefix("~/") && isNarrow(path, home: home)
+                    && isNarrow(LibraryFolders.canonical(path), home: realHome)   // a link can point to one of them
             }
             .filter { seen.insert($0).inserted }
     }

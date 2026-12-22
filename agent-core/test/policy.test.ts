@@ -4,13 +4,11 @@ import {
   EGRESS_TOOLS,
   RATE_LIMIT,
   SessionPolicy,
-  absolutePath,
-  displayPath,
   frameUntrusted,
   isReadOnlyConnectorTool,
   pathArguments,
-  sensitivePathReason,
 } from "../src/policy.ts";
+import { absolutePath, displayPath, sensitivePathReason } from "../src/pathRules.ts";
 
 const home = "/Users/alex";
 const cwd = "/Users/alex/Library/Application Support/AgentX/Assistant";
