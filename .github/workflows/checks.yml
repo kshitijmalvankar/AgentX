@@ -1,0 +1,68 @@
+# Runs on every push to main and every pull request, and once a week for new
+# advisories about dependencies. It uses no secrets and can only read the code.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces the run before it. Every push to main is checked.
+concurrency:
+  group: checks-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+# GitHub's Mac with macOS 27 and Xcode 27. Actions are pinned to a commit, so a
+# changed tag can't change what runs here.
+jobs:
+  engine:
+    name: agent-core
+    runs-on: xcode-27
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: agent-core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run audit
+
+  app:
+    name: App tests
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test --package-path AgentXKit
+
+  # The optimised build fails in ways tests don't show, so build what you'd install.
+  # Without your certificate it's signed ad hoc, and it isn't kept.
+  release:
+    name: Release build
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the build number is the number of commits
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: brew install xcodegen
+      - run: scripts/install.sh --build-only
