@@ -640,6 +640,11 @@ public final class AppModel {
         }
     }
 
+    /// The session or chat a request came from.
+    func openConversation(of approval: ApprovalRequest) {
+        if let key = sessions.conversationKey(for: approval) { openSession(key) }
+    }
+
     public func openSession(_ key: String) {
         let c = sessions.conversations[key] ?? sessions.conversation(forSessionId: key)
         if c?.kind == .assistant || sessions.summary(key)?.isAssistant == true {

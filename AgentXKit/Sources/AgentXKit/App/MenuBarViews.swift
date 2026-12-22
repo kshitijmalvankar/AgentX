@@ -71,31 +71,7 @@ struct MenuBarContent: View {
             if !approvals.isEmpty {
                 Text("Needs your OK").font(.subheadline.bold())
                 ForEach(approvals) { approval in
-                    let brief = ToolPresentation.brief(name: approval.toolName, input: approval.input, cwd: approval.cwd)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(approval.headline).font(.callout).lineLimit(2)
-                        if let brief, !brief.isEmpty {
-                            Text(brief)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        HStack {
-                            if approval.isQuestion {
-                                Spacer()
-                                Button("Answer…") { answerInApp(approval) }.primaryButton()
-                            } else {
-                                Button("Deny") { model.sessions.answer(approval, .deny()) }.secondaryButton()
-                                Spacer()
-                                // Only what you can see here in full can be allowed here.
-                                if brief != nil {
-                                    Button("Allow") { model.sessions.answer(approval, .allow) }.primaryButton()
-                                } else {
-                                    Button("Review…") { answerInApp(approval) }.primaryButton()
-                                }
-                            }
-                        }
-                    }
+                    QuickApproval(approval: approval, open: answerInApp)
                     .padding(10)
                     .glassEffect(.regular.tint(.orange.opacity(0.12)), in: .agentCard)
                 }
@@ -198,6 +174,43 @@ struct MenuBarContent: View {
 
     /// A question is answered on its card in the session.
     private func answerInApp(_ approval: ApprovalRequest) {
-        if let key = model.sessions.conversationKey(for: approval) { show(key) } else { openMain() }
+        model.openConversation(of: approval)
+        openMain()
+    }
+}
+
+/// "Claude wants to run …" in the menu bar and the island, with Allow and Deny.
+struct QuickApproval: View {
+    let approval: ApprovalRequest
+    /// Show it in its session: a question to answer, or more than fits here.
+    let open: (ApprovalRequest) -> Void
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let brief = ToolPresentation.brief(name: approval.toolName, input: approval.input, cwd: approval.cwd)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(approval.headline).font(.callout).lineLimit(2)
+            if let brief, !brief.isEmpty {
+                Text(brief)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                if approval.isQuestion {
+                    Spacer()
+                    Button("Answer…") { open(approval) }.primaryButton()
+                } else {
+                    Button("Deny") { model.sessions.answer(approval, .deny()) }.secondaryButton()
+                    Spacer()
+                    // Only what you can see here in full can be allowed here.
+                    if brief != nil {
+                        Button("Allow") { model.sessions.answer(approval, .allow) }.primaryButton()
+                    } else {
+                        Button("Review…") { open(approval) }.primaryButton()
+                    }
+                }
+            }
+        }
     }
 }
