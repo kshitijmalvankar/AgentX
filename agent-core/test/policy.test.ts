@@ -19,7 +19,7 @@ function policy(extra: Partial<ConstructorParameters<typeof SessionPolicy>[0]> =
     cwd,
     trustedRoots: ["/Users/alex/Projects/AgentX"],
     untrustedTools: { mcp__agentx__mail_recent: "your email" },
-    askTierTools: new Set(["mcp__agentx__mail_send"]),
+    askTierTools: new Set(["mcp__agentx__mail_send", "mcp__agentx__files_move", "mcp__agentx__screen_look"]),
     ...extra,
   });
 }
@@ -141,12 +141,33 @@ test("unattended runs start tainted", () => {
 
 test("always-allow is withheld for sends and egress once tainted", () => {
   const p = policy();
-  assert.ok(p.mayAlwaysAllow("mcp__agentx__mail_send"));
+  assert.ok(p.mayAlwaysAllow("mcp__agentx__files_move"));
   p.afterTool("WebFetch", {});
-  assert.ok(!p.mayAlwaysAllow("mcp__agentx__mail_send"));
+  assert.ok(!p.mayAlwaysAllow("mcp__agentx__files_move"));
   assert.ok(!p.mayAlwaysAllow("WebFetch"));
   assert.ok(!p.mayAlwaysAllow("mcp__slack__send_message"));
   assert.ok(p.mayAlwaysAllow("Bash"));
+});
+
+test("sending and deleting ask every time, whatever was saved by Always Allow", () => {
+  // "ask" from the hook holds even when a settings rule allows the tool; "allow-default" would let the rule decide.
+  for (const tool of ["mail_send", "messages_send", "files_trash", "memory_forget", "shortcuts_run"]) {
+    const p = policy();
+    assert.equal(p.beforeTool(`mcp__agentx__${tool}`, { path: "/Users/alex/Desktop/old.pdf" }).decision, "ask", tool);
+    assert.ok(!p.mayAlwaysAllow(`mcp__agentx__${tool}`), tool);
+    p.afterTool("WebFetch", {});
+    assert.equal(p.beforeTool(`mcp__agentx__${tool}`, {}).decision, "ask", tool);
+  }
+});
+
+test("a saved Always Allow for the other tools stops counting after outside content", () => {
+  const p = policy();
+  const move = { from: "/Users/alex/Desktop/a.txt", to: "/Users/alex/Desktop/b.txt" };
+  assert.equal(p.beforeTool("mcp__agentx__files_move", move).decision, "allow-default");
+  p.afterTool("WebFetch", {});
+  assert.equal(p.beforeTool("mcp__agentx__files_move", move).decision, "ask");
+  assert.equal(p.beforeTool("mcp__agentx__screen_look", {}).decision, "allow-default");
+  assert.equal(p.beforeTool("mcp__agentx__calendar_events", {}).decision, "allow-default");
 });
 
 test("shell output and your own MCP tools taint; foreign MCP tools ask once tainted", () => {

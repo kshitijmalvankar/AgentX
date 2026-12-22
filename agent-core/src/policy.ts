@@ -14,6 +14,8 @@
 // - Path guard: credentials and other secrets on disk are denied outright.
 // - Startup guard: changing what runs by itself (login items, shell startup
 //   files, Git hooks, Claude Code's and AgentX's own settings) always asks.
+// - Always ask: sending, deleting and running a Shortcut ask every time. A rule
+//   saved by "Always Allow" would hold in every later chat, tainted ones too.
 // - Rate limit: a burst of risky actions in an unattended run is stopped.
 //
 // Nothing here calls the SDK, so it can be unit-tested; sessions.ts wires it
@@ -36,6 +38,15 @@ export const EGRESS_TOOLS = new Set([
   "mcp__agentx__memory_save",
   "mcp__agentx__ui_type",
 ]);
+
+/** Tools that ask every time, and what each does. No "Always Allow", and one saved earlier doesn't count. */
+const ALWAYS_ASK: Record<string, string> = {
+  mcp__agentx__mail_send: "sends an email",
+  mcp__agentx__messages_send: "sends a message",
+  mcp__agentx__files_trash: "deletes a file",
+  mcp__agentx__memory_forget: "forgets something",
+  mcp__agentx__shortcuts_run: "runs a Shortcut",
+};
 
 /** Built-in tools that can't send anything: they read, plan, or change files under Claude Code's own rules. Any other asks while tainted. */
 const HARMLESS_BUILTINS = new Set([
@@ -247,7 +258,13 @@ export class SessionPolicy {
     if (toolName === "mcp__agentx__apps_open" && /^\s*(shortcuts|workflow):/i.test(String((input as Record<string, unknown> | undefined)?.target ?? ""))) {
       return { decision: "ask", reason: "This link runs a Shortcut, so AgentX asks first." };
     }
+    if (ALWAYS_ASK[toolName]) return { decision: "ask", reason: `AgentX always asks before it ${ALWAYS_ASK[toolName]}.` };
     if (this.taint && this.maySend(toolName, input)) return { decision: "ask", reason: this.egressReason };
+    // One that asks first asks again after outside content, even if you once chose Always Allow. Looking at the
+    // screen only reads, and pointing at things looks many times in a chat.
+    if (this.taint && toolName !== "mcp__agentx__screen_look" && this.opts.askTierTools?.has(toolName)) {
+      return { decision: "ask", reason: `This conversation read untrusted content (${this.taint}), so AgentX asks first.` };
+    }
     return updatedInput ? { decision: "allow-default", updatedInput } : { decision: "allow-default" };
   }
 
@@ -326,6 +343,7 @@ export class SessionPolicy {
 
   /** Whether "Always allow" may be offered for this tool now. */
   mayAlwaysAllow(toolName: string): boolean {
+    if (ALWAYS_ASK[toolName]) return false;
     if (!this.taint) return true;
     return !EGRESS_TOOLS.has(toolName) && !isForeignMcpTool(toolName) && !(this.opts.askTierTools?.has(toolName) ?? false);
   }
