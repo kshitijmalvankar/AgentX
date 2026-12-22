@@ -11,6 +11,52 @@ public struct ProcessUsage: Sendable, Identifiable, Hashable {
     public var id: Int32 { pid }
 }
 
+/// What an app uses, together with everything that's part of it (a browser's tabs, an editor's helpers).
+public struct AppUsage: Sendable, Identifiable, Hashable {
+    public let name: String
+    /// The app itself, or the program's file if it isn't one.
+    public let path: String
+    /// Percent of one core, like `ProcessUsage`.
+    public let cpuPercent: Double
+    public let memoryBytes: UInt64
+    public var id: String { name }
+    public var isApp: Bool { path.hasSuffix(".app") }
+
+    struct Owner: Hashable {
+        var name: String
+        var path: String
+    }
+
+    /// The app a program belongs to: the outermost one its file is in.
+    static func owner(of path: String) -> Owner {
+        let parts = path.split(separator: "/"), program = programName(path)
+        // Claude Code comes as an app of the same name as Claude's, without an icon.
+        if program == "claude", !path.contains("/AgentX") { return Owner(name: "Claude Code", path: path) }
+        if let n = parts.firstIndex(where: { $0.hasSuffix(".app") }) {
+            return Owner(name: String(parts[n].dropLast(4)), path: "/" + parts[...n].joined(separator: "/"))
+        }
+        // Safari and other apps leave showing web pages to this one.
+        if parts.last?.hasPrefix("com.apple.WebKit.WebContent") == true { return Owner(name: "Web pages", path: path) }
+        return Owner(name: program, path: path)
+    }
+
+    /// A program's file name. Some keep each version in a file named after it ("claude/versions/2.1.354").
+    static func programName(_ path: String) -> String {
+        let parts = path.split(separator: "/").map(String.init)
+        return parts.last { $0 != "versions" && !$0.allSatisfy { $0.isNumber || $0 == "." } } ?? parts.last ?? path
+    }
+
+    /// Adds up what each app's processes use.
+    static func total(_ processes: [(app: Owner, cpu: Double, memory: UInt64)]) -> [AppUsage] {
+        var sums: [String: (path: String, cpu: Double, memory: UInt64)] = [:]
+        for process in processes {
+            let sum = sums[process.app.name]
+            sums[process.app.name] = (sum?.path ?? process.app.path, (sum?.cpu ?? 0) + process.cpu, (sum?.memory ?? 0) + process.memory)
+        }
+        return sums.map { AppUsage(name: $0, path: $1.path, cpuPercent: $1.cpu, memoryBytes: $1.memory) }
+    }
+}
+
 /// macOS memory pressure, from kern.memorystatus_vm_pressure_level.
 public enum MemoryPressure: Int, Sendable {
     case normal = 1, warning = 2, critical = 4
@@ -123,8 +169,36 @@ public struct SystemSnapshot: Sendable, Equatable, Identifiable {
     public var processes: [ProcessUsage]
     public var thermal: ThermalLevel
     public var uptime: TimeInterval
+    /// The apps that use the most CPU and the most memory.
+    public var apps: [AppUsage] = []
 
     public var id: Date { date }
+
+    public func topApps(byMemory: Bool, limit: Int) -> [AppUsage] {
+        // By name where they're equal, so that idle apps don't keep changing places.
+        let sorted = apps.sorted { a, b in
+            let (x, y) = byMemory ? (Double(a.memoryBytes), Double(b.memoryBytes)) : (a.cpuPercent, b.cpuPercent)
+            return x == y ? a.name < b.name : x > y
+        }
+        return Array(sorted.prefix(limit))
+    }
+
+    /// What this Mac is short of, the most urgent first.
+    var concerns: [Concern] {
+        var found: [Concern] = []
+        if let battery, battery.level < 0.2, !battery.onACPower { found.append(Concern(vital: .battery, text: "Battery is low")) }
+        if memoryPressure == .critical { found.append(Concern(vital: .memory, text: "Memory is full")) }
+        if thermal == .serious || thermal == .critical { found.append(Concern(vital: .cpu, text: "Running hot")) }
+        if disk.total > 0, Double(disk.available) / Double(disk.total) < 0.1 { found.append(Concern(vital: .disk, text: "Disk is almost full")) }
+        if memoryPressure == .warning { found.append(Concern(vital: .memory, text: "Memory is getting tight")) }
+        return found
+    }
+
+    enum Vital { case cpu, memory, disk, battery }
+    struct Concern: Equatable {
+        var vital: Vital
+        var text: String
+    }
 
     public func topProcesses(byMemory: Bool, limit: Int = 10) -> [ProcessUsage] {
         let sorted = byMemory
@@ -165,7 +239,9 @@ public enum Format {
     }
 
     public static func rate(_ bytesPerSecond: Double) -> String {
-        formatter(.file).string(fromByteCount: Int64(max(0, bytesPerSecond))) + "/s"
+        let f = formatter(.file)
+        f.allowedUnits = [.useKB, .useMB, .useGB]
+        return f.string(fromByteCount: Int64(max(0, bytesPerSecond))) + "/s"
     }
 
     private static func formatter(_ style: ByteCountFormatter.CountStyle) -> ByteCountFormatter {

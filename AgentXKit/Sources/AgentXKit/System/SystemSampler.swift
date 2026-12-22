@@ -21,7 +21,8 @@ actor SystemSampler {
     private var previousTicks: [CPUTicks] = []
     private var previousNetwork: [String: (in: UInt32, out: UInt32)] = [:]
     private var previousProcessTime: [Int32: UInt64] = [:]
-    private var names: [Int32: String] = [:]
+    /// Each process's program and the app it belongs to. nil when macOS doesn't say.
+    private var programs: [Int32: Program?] = [:]
     private var batteryDetails: (cycles: Int?, health: Double?, read: Date)?
 
     init() {
@@ -60,6 +61,7 @@ actor SystemSampler {
 
         var loads = [Double](repeating: 0, count: 3)
         getloadavg(&loads, 3)
+        let running = readProcesses(elapsed: elapsed)
 
         return SystemSnapshot(
             date: now,
@@ -72,9 +74,10 @@ actor SystemSampler {
             battery: readBattery(),
             networkIn: bytesIn,
             networkOut: bytesOut,
-            processes: readProcesses(elapsed: elapsed),
+            processes: running.processes,
             thermal: ThermalLevel(ProcessInfo.processInfo.thermalState),
-            uptime: ProcessInfo.processInfo.systemUptime
+            uptime: ProcessInfo.processInfo.systemUptime,
+            apps: running.apps
         )
     }
 
@@ -230,10 +233,10 @@ actor SystemSampler {
     }
 
     /// CPU and memory for every process macOS lets us inspect (your own; others need root).
-    /// Keeps the top 25 by CPU plus the top 25 by memory.
-    private func readProcesses(elapsed: TimeInterval) -> [ProcessUsage] {
+    /// Keeps the top 25 by CPU plus the top 25 by memory, and the top 5 apps of each.
+    private func readProcesses(elapsed: TimeInterval) -> (processes: [ProcessUsage], apps: [AppUsage]) {
         let capacity = Int(proc_listallpids(nil, 0)) + 64
-        guard capacity > 64 else { return [] }
+        guard capacity > 64 else { return ([], []) }
         var pids = [pid_t](repeating: 0, count: capacity)
         let count = pids.withUnsafeMutableBytes { Int(proc_listallpids($0.baseAddress, Int32($0.count))) }
 
@@ -254,30 +257,43 @@ actor SystemSampler {
             raw.append((pid, percent, info.ri_phys_footprint))
         }
         previousProcessTime = times
-        names = names.filter { times[$0.key] != nil }
+        programs = programs.filter { times[$0.key] != nil }
 
         let byCPU = raw.sorted { $0.cpu > $1.cpu }.prefix(25)
         let byMemory = raw.sorted { $0.memory > $1.memory }.prefix(25)
         var seen = Set<Int32>()
-        return (byCPU + byMemory).compactMap { p in
+        let processes: [ProcessUsage] = (byCPU + byMemory).compactMap { p in
             guard seen.insert(p.pid).inserted else { return nil }
             return ProcessUsage(pid: p.pid, name: name(of: p.pid), cpuPercent: p.cpu, memoryBytes: p.memory)
         }
+        let apps = AppUsage.total(raw.compactMap { p in program(of: p.pid).map { ($0.app, p.cpu, p.memory) } })
+        let top = apps.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(5) + apps.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(5)
+        return (processes, Array(Set(top)))
     }
 
     /// The executable's file name (full length); the kernel's short process
     /// name is cut off at 32 characters, e.g. "Google Chrome Helper (Aperitif".
     private func name(of pid: Int32) -> String {
-        if let cached = names[pid] { return cached }
-        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        var name = proc_pidpath(pid, &path, UInt32(path.count)) > 0 ? (String(cString: path) as NSString).lastPathComponent : ""
-        if name.isEmpty {
-            var buffer = [CChar](repeating: 0, count: 256)
-            if proc_name(pid, &buffer, UInt32(buffer.count)) > 0 { name = String(cString: buffer) }
+        if let program = program(of: pid) { return program.name }
+        var buffer = [CChar](repeating: 0, count: 256)
+        return proc_name(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : "pid \(pid)"
+    }
+
+    private struct Program {
+        var name: String
+        var app: AppUsage.Owner
+    }
+
+    private func program(of pid: Int32) -> Program? {
+        if let cached = programs[pid] { return cached }
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        var program: Program?
+        if proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 {
+            let path = String(cString: buffer)
+            program = Program(name: AppUsage.programName(path), app: AppUsage.owner(of: path))
         }
-        if name.isEmpty { name = "pid \(pid)" }
-        names[pid] = name
-        return name
+        programs[pid] = .some(program)
+        return program
     }
 
     // MARK: sysctl helpers

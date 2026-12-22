@@ -59,6 +59,8 @@ struct SystemSamplerLiveTests {
         #expect(s.networkIn >= 0 && s.networkOut >= 0)
         #expect(!s.processes.isEmpty)
         #expect(s.processes.contains { $0.pid == getpid() })
+        #expect(!s.apps.isEmpty && s.apps.count <= 10)
+        #expect(Set(s.apps.map(\.name)).count == s.apps.count)
         #expect(s.loadAverage.count == 3)
 
         // AGENTX_PRINT_SNAPSHOT=1 swift test ... prints the report for comparing with Activity Monitor.
@@ -103,6 +105,59 @@ struct SystemReportTests {
         #expect(m.used == 12 << 30)
         #expect(abs(m.usedFraction - 0.75) < 0.0001)
         #expect(m.free == 4 << 30)
+    }
+
+    @Test func aProgramBelongsToTheAppItIsIn() {
+        func owner(_ path: String) -> String { AppUsage.owner(of: path).name }
+        let chrome = "/Applications/Google Chrome.app"
+        #expect(AppUsage.owner(of: chrome + "/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)")
+            == .init(name: "Google Chrome", path: chrome))
+        #expect(owner("/usr/libexec/mediaanalysisd") == "mediaanalysisd")
+        #expect(owner("/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent") == "Web pages")
+        // Claude Code keeps each version in its own file or folder, and isn't the Claude app.
+        #expect(owner("/Users/me/.local/share/claude/versions/2.1.354") == "Claude Code")
+        #expect(owner("/Users/me/Library/Application Support/Claude/claude-code/2.1.354/claude.app/Contents/MacOS/claude") == "Claude Code")
+        #expect(owner("/Applications/Claude.app/Contents/MacOS/Claude") == "Claude")
+        // What AgentX runs is AgentX's.
+        #expect(owner("/Applications/AgentX.app/Contents/Resources/agent-core/claude") == "AgentX")
+        #expect(AppUsage.programName("/opt/tool/1.2/bin/python3.13") == "python3.13")
+        #expect(AppUsage.programName("/1.2/3") == "3")
+    }
+
+    @Test func anAppUsesWhatItsProgramsUseTogether() {
+        let chrome = AppUsage.Owner(name: "Chrome", path: "/Applications/Chrome.app"), node = AppUsage.Owner(name: "node", path: "/a/node")
+        var s = snapshot()
+        s.apps = AppUsage.total([(chrome, 30, 100), (node, 50, 10), (chrome, 40, 200), (.init(name: "node", path: "/b/node"), 5, 5)])
+        #expect(s.apps.count == 2)
+        #expect(s.topApps(byMemory: false, limit: 1) == [AppUsage(name: "Chrome", path: "/Applications/Chrome.app", cpuPercent: 70, memoryBytes: 300)])
+        #expect(s.topApps(byMemory: true, limit: 5).map(\.memoryBytes) == [300, 15])
+        #expect(s.apps.first { $0.name == "Chrome" }?.isApp == true && s.apps.first { $0.name == "node" }?.isApp == false)
+        // Idle apps keep their places.
+        s.apps = ["C", "A", "B"].map { AppUsage(name: $0, path: "/" + $0, cpuPercent: 0, memoryBytes: 1) }
+        #expect(s.topApps(byMemory: false, limit: 2).map(\.name) == ["A", "B"])
+    }
+
+    @Test func saysWhatTheMacIsShortOf() {
+        var s = snapshot()
+        #expect(s.concerns.map(\.vital) == [.memory])   // elevated pressure, exactly a tenth of the disk free
+        s.memoryPressure = .normal
+        #expect(s.concerns.isEmpty)
+        s.battery?.level = 0.1
+        #expect(s.concerns.isEmpty)                      // it's charging
+        s.battery?.onACPower = false
+        s.disk.available = 5 << 30
+        s.thermal = .serious
+        s.memoryPressure = .critical
+        #expect(s.concerns.map(\.vital) == [.battery, .memory, .cpu, .disk])
+        s.battery = nil
+        s.disk = DiskUsage(total: 0, available: 0)
+        #expect(s.concerns.map(\.vital) == [.memory, .cpu])
+    }
+
+    @Test func ratesStayInTheSameUnits() {
+        #expect(Format.rate(0) == "0 KB/s")
+        #expect(!Format.rate(480).contains("bytes"))
+        #expect(Format.rate(1_500_000) == "1.5 MB/s")
     }
 
     @MainActor @Test func monitorSamplesOnlyWhileWatched() async throws {

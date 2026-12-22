@@ -18,6 +18,7 @@ public final class SystemMonitor {
     @ObservationIgnored private let sampler = SystemSampler()
     @ObservationIgnored private var viewers = 0
     @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var icons: [String: NSImage] = [:]
     @ObservationIgnored private var appInfo: [Int32: (name: String, icon: NSImage?)] = [:]
     /// Whether anything showing the vitals could be seen (tests replace it).
     @ObservationIgnored var isOnScreen: @MainActor () -> Bool = { SystemMonitor.anyWindowOnScreen() }
@@ -74,6 +75,15 @@ public final class SystemMonitor {
         latest = snapshot
         history.append(snapshot)
         if history.count > Self.historyLength { history.removeFirst(history.count - Self.historyLength) }
+    }
+
+    /// An app's icon. nil for a program that isn't an app.
+    func icon(_ app: AppUsage) -> NSImage? {
+        guard app.isApp else { return nil }
+        if let known = icons[app.path] { return known }
+        let icon = NSWorkspace.shared.icon(forFile: app.path)
+        icons[app.path] = icon
+        return icon
     }
 
     /// App name and icon for GUI apps; the process name otherwise.
