@@ -17,6 +17,7 @@ public final class TerminalSession: Identifiable {
 
     @ObservationIgnored let view: LocalProcessTerminalView
     @ObservationIgnored private var delegate: Delegate?
+    @ObservationIgnored private var gate: ClipboardGate?
 
     init(id: String, executable: String, arguments: [String], directory: String, environment: [String: String], remoteControl: Bool) {
         self.id = id
@@ -28,6 +29,9 @@ public final class TerminalSession: Identifiable {
         let delegate = Delegate { [weak self] code in self?.exitCode = .some(code) }
         self.delegate = delegate
         view.processDelegate = delegate
+        let gate = ClipboardGate(view)
+        self.gate = gate
+        view.terminalDelegate = gate
         view.startProcess(
             executable: executable,
             args: arguments,
@@ -53,6 +57,33 @@ public final class TerminalSession: Identifiable {
             Task { @MainActor in onExit(exitCode) }
         }
     }
+}
+
+/// Stands between a terminal and what its output asks for. SwiftTerm answers a request for
+/// the clipboard (OSC 52) by typing it into the program, and any text the program shows can
+/// make that request, so it never gets an answer. Copying to the clipboard still works
+/// (Claude Code does that), and so does your own ⌘V. Everything else goes on to the view.
+@MainActor
+private final class ClipboardGate: TerminalViewDelegate {
+    private weak var view: LocalProcessTerminalView?
+    init(_ view: LocalProcessTerminalView) { self.view = view }
+
+    func clipboardRead(source: SwiftTerm.TerminalView) -> Data? { nil }
+
+    func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) { view?.clipboardCopy(source: source, content: content) }
+    func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) { view?.send(source: source, data: data) }
+    func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) { view?.sizeChanged(source: source, newCols: newCols, newRows: newRows) }
+    func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) { view?.setTerminalTitle(source: source, title: title) }
+    func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) { view?.hostCurrentDirectoryUpdate(source: source, directory: directory) }
+    func scrolled(source: SwiftTerm.TerminalView, position: Double) { view?.scrolled(source: source, position: position) }
+    func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) { view?.rangeChanged(source: source, startY: startY, endY: endY) }
+    func bell(source: SwiftTerm.TerminalView) { view?.bell(source: source) }
+    func iTermContent(source: SwiftTerm.TerminalView, content: ArraySlice<UInt8>) { view?.iTermContent(source: source, content: content) }
+
+    /// SwiftTerm checks the link: it blocks unsafe files and asks before another app's link.
+    func requestOpenLink(source: SwiftTerm.TerminalView, request: TerminalLinkRequest) { request.openDefault() }
+    /// Only called when the one above isn't there.
+    func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {}
 }
 
 /// All terminals AgentX is running, keyed by conversation id (or "login").
