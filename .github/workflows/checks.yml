@@ -21,13 +21,11 @@ concurrency:
 # GitHub's Mac with macOS 27 and Xcode 27. Actions are pinned to a commit, so a
 # changed tag can't change what runs here.
 jobs:
-  engine:
-    name: agent-core
+  # One job for both: GitHub has few of these Macs, and each job waits for its own.
+  tests:
+    name: Tests
     runs-on: xcode-27
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: agent-core
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,20 +33,26 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run audit
-
-  app:
-    name: App tests
-    runs-on: xcode-27
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: swift test --package-path AgentXKit
+      - name: Install agent-core
+        id: install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: agent-core
+      # Each check runs even if the one before it failed, so one run shows everything.
+      - name: agent-core types
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run typecheck
+        working-directory: agent-core
+      - name: agent-core tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test
+        working-directory: agent-core
+      - name: Known problems in dependencies
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run audit
+        working-directory: agent-core
+      - name: App tests
+        if: ${{ !cancelled() }}
+        run: swift test --package-path AgentXKit
 
   # The optimised build fails in ways tests don't show, so build what you'd install.
   # Without your certificate it's signed ad hoc, and it isn't kept.
