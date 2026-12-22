@@ -21,15 +21,17 @@ concurrency:
 # GitHub's Mac with macOS 27 and Xcode 27. Actions are pinned to a commit, so a
 # changed tag can't change what runs here.
 jobs:
-  # One job for both: GitHub has few of these Macs, and each job waits for its own.
-  tests:
-    name: Tests
+  # One job, because GitHub has few of these Macs and each job waits for its own: with two
+  # or three, one often never got a Mac and the run failed for that alone.
+  checks:
+    name: Tests and release build
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the build number is the number of commits
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -53,20 +55,8 @@ jobs:
       - name: App tests
         if: ${{ !cancelled() }}
         run: swift test --package-path AgentXKit
-
-  # The optimised build fails in ways tests don't show, so build what you'd install.
-  # Without your certificate it's signed ad hoc, and it isn't kept.
-  release:
-    name: Release build
-    runs-on: xcode-27
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0 # the build number is the number of commits
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - run: brew install xcodegen
-      - run: scripts/install.sh --build-only
+      # The optimised build fails in ways tests don't show, so build what you'd install.
+      # Without your certificate it's signed ad hoc, and it isn't kept.
+      - name: Release build
+        if: ${{ !cancelled() }}
+        run: brew install xcodegen && scripts/install.sh --build-only
