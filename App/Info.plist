@@ -57,6 +57,8 @@
 	<string>AgentX looks up a contact's email address or phone number when you ask it to email or message someone.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AgentX listens only while you hold the launcher shortcut to talk (or click its microphone), or use voice mode in Claude chats.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>AgentX plays one app's sound at the volume, and on the speakers or headphones, you choose for it in the island. Nothing is recorded or kept.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>AgentX turns what you say into text on this Mac (on-device recognition), only while you hold the launcher shortcut or click its microphone.</string>
 	<!-- Right-click → Services in any app (App/ServicesProvider.swift in AgentXKit). -->
