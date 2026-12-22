@@ -40,7 +40,7 @@ struct ConversationView: View {
                 TranscriptView(conversation: conversation)
                 approvals
                 if let terminal, terminal.isRunning {
-                    TerminalHostedNote(phoneSync: terminal.remoteControl) { tab = .terminal }
+                    TerminalHostedNote { tab = .terminal }
                 } else {
                     ChatSwitchCard(conversation: conversation, draft: $draft, unseen: unseen, share: $share)
                     Composer(text: $draft, isWorking: conversation.isWorking, recipient: next.name,
@@ -65,7 +65,7 @@ struct ConversationView: View {
             case .plan:
                 PlanTab(conversation: conversation)
             case .terminal:
-                TerminalTab(conversation: conversation, startPhoneSync: startPhoneSync)
+                TerminalTab(conversation: conversation)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)   // keeps the header at the top
             }
         }
@@ -135,11 +135,12 @@ struct ConversationView: View {
                 }
                 if !isChatGPT {
                     Button("Keep Going Until Done…", systemImage: "checklist") { showTaskSheet = true }
-                        .disabled(conversation.isWorking || hasActiveTask || phoneSyncOn)
+                        .disabled(conversation.isWorking || hasActiveTask)
                         .help("Let Claude work on this until it's finished, checking in only when it needs you")
-                    Button(phoneSyncOn ? "Show Phone Sync" : "Continue on Phone", systemImage: "iphone") {
-                        if phoneSyncOn { tab = .terminal } else { startPhoneSync() }
+                    Button(conversation.phone == .off ? "Continue on Phone" : "Stop Phone Sync", systemImage: "iphone") {
+                        Task { await store.setPhone(conversation.phone == .off, for: conversation) }
                     }
+                    .disabled(conversation.claudeId == nil && !conversation.isLive)
                 }
                 if conversation.isLive {
                     Divider()
@@ -161,17 +162,7 @@ struct ConversationView: View {
 
     /// Phone sync, and the plan and terminal tabs.
     @ViewBuilder private var claudeCodeControls: some View {
-        Button {
-            if phoneSyncOn { tab = .terminal } else { startPhoneSync() }
-        } label: {
-            Image(systemName: phoneSyncOn ? "iphone.radiowaves.left.and.right" : "iphone")
-                .foregroundStyle(phoneSyncOn ? Color.green : Color.secondary)
-        }
-        .buttonStyle(.borderless)
-        .help(phoneSyncOn ? "Phone sync is on: open the Claude app on your phone, then Code."
-                          : conversation.kind == .assistant
-                            ? "Continue on phone: run this conversation with Remote Control so you can keep going from the Claude app (Code). On your phone it's a plain Claude Code session: AgentX's Mac tools stay on the Mac."
-                            : "Continue on phone: run this session with Remote Control so you can keep going from the Claude app.")
+        PhoneButton(conversation: conversation)
 
         Picker("View", selection: $tab) {
             ForEach(tabs) { Text($0.rawValue).tag($0) }
@@ -191,20 +182,6 @@ struct ConversationView: View {
     }
 
     private var terminal: TerminalSession? { model.terminals.session(for: conversation.id) }
-    private var phoneSyncOn: Bool { terminal?.remoteControl == true && terminal?.isRunning == true }
-
-    /// Hand the session to the real Claude Code CLI with Remote Control on.
-    /// The chat process (if any) is ended first so only one process writes to it.
-    private func startPhoneSync() {
-        tab = .terminal
-        Task {
-            if conversation.isLive {
-                await store.stop(conversation)
-                for _ in 0..<40 where conversation.isLive { try? await Task.sleep(for: .milliseconds(100)) }
-            }
-            model.openTerminal(for: conversation, remoteControl: true)
-        }
-    }
 
     // MARK: Approvals
 
@@ -808,16 +785,13 @@ private struct PlanTab: View {
 
 /// Shown under the chat while the Terminal tab hosts this session.
 private struct TerminalHostedNote: View {
-    let phoneSync: Bool
     let show: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: phoneSync ? "iphone.radiowaves.left.and.right" : "terminal")
+            Image(systemName: "terminal")
                 .foregroundStyle(.secondary)
-            Text(phoneSync
-                 ? "Running in the Terminal tab with phone sync. Type there or in the Claude app on your phone; messages appear here as they're saved."
-                 : "Running in the Terminal tab. Type there; messages appear here as they're saved.")
+            Text("Running in the Terminal tab. Type there; messages appear here as they're saved.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -830,7 +804,6 @@ private struct TerminalHostedNote: View {
 private struct TerminalTab: View {
     @Environment(AppModel.self) private var model
     let conversation: Conversation
-    let startPhoneSync: () -> Void
 
     private var terminal: TerminalSession? { model.terminals.session(for: conversation.id) }
 
@@ -845,7 +818,7 @@ private struct TerminalTab: View {
                     Task {
                         await model.sessions.stop(conversation)
                         for _ in 0..<40 where conversation.isLive { try? await Task.sleep(for: .milliseconds(100)) }
-                        launch(remoteControl: false)
+                        launch()
                     }
                 }
             }
@@ -862,11 +835,9 @@ private struct TerminalTab: View {
             ContentUnavailableView {
                 Label("Open in Claude Code", systemImage: "terminal")
             } description: {
-                Text("Runs the real claude CLI on this session, for slash commands and anything the chat view doesn't cover. With phone sync, you can also keep going from the Claude app on your phone.")
+                Text("Runs the real claude CLI on this session, for slash commands and anything the chat view doesn't cover.")
             } actions: {
-                Button("Open Terminal") { launch(remoteControl: false) }.secondaryButton()
-                Button("Open with Phone Sync", systemImage: "iphone", action: startPhoneSync)
-                    .primaryButton()
+                Button("Open Terminal", action: launch).primaryButton()
             }
         }
     }
@@ -877,13 +848,8 @@ private struct TerminalTab: View {
                 Image(systemName: "stop.circle").foregroundStyle(.secondary)
                 Text("claude exited\(code.map { " (code \($0))" } ?? "").")
                 Spacer()
-                Button("Restart") { launch(remoteControl: terminal.remoteControl) }.secondaryButton().controlSize(.small)
+                Button("Restart", action: launch).secondaryButton().controlSize(.small)
                 Button("Close") { model.terminals.stop(conversation.id) }.secondaryButton().controlSize(.small)
-            } else if terminal.remoteControl {
-                Image(systemName: "iphone.radiowaves.left.and.right").foregroundStyle(.green)
-                Text("Phone sync on. On your phone, open the Claude app, then Code. The first time, answer Claude Code's Remote Control prompt below.")
-                Spacer()
-                Button("Stop") { model.terminals.stop(conversation.id) }.secondaryButton().controlSize(.small)
             } else {
                 Image(systemName: "terminal").foregroundStyle(.secondary)
                 Text("Running claude in \(conversation.projectName).")
@@ -896,7 +862,5 @@ private struct TerminalTab: View {
         .padding(.vertical, 6)
     }
 
-    private func launch(remoteControl: Bool) {
-        model.openTerminal(for: conversation, remoteControl: remoteControl)
-    }
+    private func launch() { model.openTerminal(for: conversation) }
 }

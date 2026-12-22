@@ -48,6 +48,7 @@ import { chatCommands, merged, projectCommands, type ChatCommand } from "./comma
 import { contextReport } from "./context.ts";
 import { defaultByName, settingsNameAModel } from "./defaultModel.ts";
 import { earlierMessages } from "./earlier.ts";
+import { lastEntries, Prompts, remoteState, setRemoteControl, type Prompt } from "./phone.ts";
 import { datedByLastMessage, lastMessageId, lastPermissionMode } from "./lastActivity.ts";
 import { agentxServer, askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
 import { isReadOnlyConnectorTool, POLICY_INSTRUCTIONS, SessionPolicy, untrustedReminder } from "./policy.ts";
@@ -178,6 +179,11 @@ class LiveSession {
   /** tool_use_id → why the policy asked, for the approval card. */
   private readonly askReasons = new Map<string, string>();
   private readonly attached: string[] = [];
+  /** Shown in the Claude app on your phone, so messages can come from there. */
+  private onPhone = false;
+  private readonly prompts = new Prompts();
+  /** The newest message when this process picked the session up. */
+  private resumedAt: string | undefined;
 
   constructor(params: StartParams) {
     this.params = params;
@@ -339,6 +345,7 @@ class LiveSession {
     if ((message.type === "assistant" || message.type === "user" || message.type === "system") && "uuid" in message && typeof message.uuid === "string") {
       this.known.add(message.uuid);
     }
+    this.watchPhone(message);
     if (message.type === "system" && message.subtype === "init") {
       const { chatgpt, resume } = this.params;
       if (chatgpt && !resume && !this.sessionId && codexService.home) {
@@ -352,6 +359,50 @@ class LiveSession {
     } else if (message.type === "result") {
       this.setState("idle");
     }
+  }
+
+  /**
+   * Show this session in the Claude app on your phone, or stop. It's this same process, so everything
+   * AgentX checks still holds, and whoever answers an approval first decides.
+   */
+  async setPhone(on: boolean, name?: string): Promise<{ url?: string }> {
+    const url = await setRemoteControl(this.q, on, name);
+    this.onPhone = on;
+    // Opened just for the phone: it waits for a message.
+    if (on && this.state === "starting") this.setState("idle");
+    return { url };
+  }
+
+  private watchPhone(message: SDKMessage): void {
+    const connection = remoteState(message);
+    if (connection) notify("session.phone", { handle: this.handle, ...connection });
+    // A turn nobody here started: from your phone, or a background task that finished.
+    const begins = message.type === "system" && message.subtype === "init" && this.state === "idle";
+    if (begins) this.setState("running");
+    if (!this.onPhone) return;
+    if (message.type === "user") {
+      const typed = this.prompts.foreign(message);
+      if (typed) this.report([typed]);
+    }
+    if (begins) void this.findPrompts([0, 200, 500, 1500]);
+    // Missed until now: its place is before the answer, so the app reads the chat again.
+    if (message.type === "result") void this.findPrompts([100], true);
+  }
+
+  /** What was written on your phone, from the session's file. */
+  private async findPrompts(waits: number[], late = false): Promise<void> {
+    await this.baseline;
+    for (const wait of waits) {
+      await setTimeout(wait);
+      if (!this.sessionId) continue;
+      const found = this.prompts.newest(await lastEntries(this.sessionId).catch(() => []), this.resumedAt);
+      if (found.length) return this.report(found, late);
+    }
+  }
+
+  private report(prompts: Prompt[], late = false): void {
+    for (const p of prompts) this.known.add(p.uuid);
+    notify("session.prompt", { handle: this.handle, prompts, late });
   }
 
   /** Say how full the chat is when it starts, after each turn, and now and then while Claude works. */
@@ -383,6 +434,7 @@ class LiveSession {
       const messages = await getSessionMessages(sessionId, { dir: this.params.cwd });
       const newest = messages.at(-1)?.uuid;
       if (newest) this.known.add(newest);
+      this.resumedAt = newest;
       taint = this.policy?.taintIn(messages);
     } catch {
       // Unreadable: staleness checks will simply report "not stale", and it counts as having read outside content.
@@ -409,9 +461,11 @@ class LiveSession {
   }
 
   send(text: string, images: ImageInput[] = []): void {
-    const content = userContent(text, images);
+    const content = userContent(text, images), uuid = randomUUID();
+    this.prompts.sent(uuid, text);
     this.input.push({
       type: "user",
+      uuid,
       message: { role: "user", content },
       parent_tool_use_id: null,
       origin: { kind: "human" },
@@ -760,6 +814,7 @@ export function registerSessionHandlers(): void {
   handle("session.setPermissionMode", (p: { handle: string; mode: PermissionMode }) => getLive(p.handle).setPermissionMode(p.mode));
   handle("session.setEffort", (p: { handle: string; effort?: EffortLevel | null; ultracode?: boolean }) =>
     getAny(p.handle).setEffort(p.effort ?? null, p.ultracode ?? false));
+  handle("session.phone", (p: { handle: string; on: boolean; name?: string }) => getLive(p.handle).setPhone(p.on, p.name));
   handle("session.close", (p: { handle: string }) => {
     (live.get(p.handle) ?? liveChatGPT.get(p.handle))?.close();
   });

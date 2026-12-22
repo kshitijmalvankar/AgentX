@@ -41,6 +41,13 @@ public final class TerminalSession: Identifiable {
         )
     }
 
+    /// The program is waiting for a yes or no from you.
+    var isAsking: Bool {
+        guard isRunning else { return false }
+        let text = String(decoding: view.getBufferAsData(), as: UTF8.self)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).suffix(12).lowercased().contains(#/[\[(]y/n[\])]/#)
+    }
+
     func terminate() {
         if isRunning { view.terminate() }
     }

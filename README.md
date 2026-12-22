@@ -94,7 +94,7 @@ The two histories stay separate: claude.ai's conversations aren't available to a
 - **Continue on Mac** (claude.ai side): brings the chat, or just the text you selected in it, into a new conversation on this Mac, where Claude can use your Mac. It lands in the message box, and nothing is sent until you press Send. The text is read from the page you're looking at; nothing is fetched. Because a chat can quote web pages or files, that conversation starts as having read untrusted content (see [SECURITY.md](SECURITY.md)).
 - **Continue in claude.ai** (⋯ menu of a Mac conversation): copies the conversation as Markdown and opens a new claude.ai chat to paste it into.
 - **Delete** a Mac conversation with right-click → **Move to Trash…**, the Delete key, or the ⋯ menu. Its Claude Code transcript goes to the Trash, so you can put it back. Delete claude.ai chats in claude.ai's own menu.
-- **Continue on phone** works for Mac conversations too, through Remote Control (see below). On your phone it continues as a plain Claude Code session, and AgentX's Mac tools stay on the Mac.
+- **Continue on phone** works for Mac conversations too (see [On your phone](#on-your-phone)). It's the same conversation in the same process, so from your phone Claude can still use your calendar, files and the other Mac tools, with the same rules and approvals.
 
 On the claude.ai side, a chat you send from your phone appears here; ⌘R pulls it in right away. AgentX only hosts the page. Apart from Continue on Mac, which reads the text on screen when you ask, it doesn't read or automate it. It keeps the side chat-only by hiding claude.ai's Code links, and it sends any Code page to Sessions. Old `agentx://chats` and `agentx://assistant` links open the matching side.
 
@@ -177,9 +177,15 @@ The end of the row under the message field shows how full the chat is and how mu
 
 The count comes from Claude Code (`getContextUsage`) and costs nothing. For a chat that isn't running, it's worked out from the last answer.
 
-### Phone sync for Claude Code sessions
+### On your phone
 
-**Continue on phone** runs the session in the Terminal tab with Claude Code's Remote Control (`claude --resume <id> --remote-control`). The session then appears in the Claude app on your phone under **Code**. Messages you send from your phone run on your Mac and show up in AgentX. The first time, answer Remote Control's one-time prompt in that terminal. Remote Control needs a Pro or higher plan, and it doesn't work with API keys.
+Everything here goes through Claude Code's own **Remote Control**, and appears in the Claude app on your phone under **Code**. It needs a Pro or higher plan and doesn't work with API keys.
+
+- **One chat:** click the phone at the top of a session or Mac chat. It's the same session, still running in AgentX: messages from your phone show up here and the other way round, and an approval can be answered in either place.
+- **All of them:** Settings → Phone → **Show on your phone**. A chat goes there once you've used it in AgentX. The five you used last stay reachable while AgentX is open, at about 300 MB of memory each.
+- **New sessions from your phone:** Settings → Phone → **Add Folder**. Claude Code waits in that folder (`claude remote-control`), and the Claude app can start a session there. The first time, it asks whether that's OK in the window that opens.
+
+Your Mac has to be awake with AgentX open. While a chat is on your phone, Anthropic also stores a copy of it, so your devices show the same. Switching it on for a running chat uses a part of the Agent SDK that isn't documented yet, so an engine update could change it.
 
 ### Mac tools and the launcher
 

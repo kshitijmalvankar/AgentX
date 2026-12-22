@@ -85,6 +85,13 @@ public final class Conversation: Identifiable {
     var currentModel: String? { model == Self.defaultModel ? nil : model ?? (engine == .claude && claudeId != nil ? lastModel : nil) }
     static let defaultModel = "default"
     public var permissionMode: PermissionModeOption = .default
+    /// This chat in the Claude app on your phone.
+    var phone: PhoneState = .off
+    var phoneURL: URL?
+    /// What you chose for this chat itself (nil: what Settings says).
+    @ObservationIgnored var wantsPhone: Bool?
+    /// Since when its process has had nothing to do.
+    @ObservationIgnored var idleSince: Date?
     /// You chose the mode here, or its process said so: what the file says is older.
     @ObservationIgnored var knowsMode = false
     /// The newest plan Claude proposed in this conversation (ExitPlanMode), and its file.
@@ -287,6 +294,14 @@ public final class Conversation: Identifiable {
         rememberHistory(messages, count: messages.count)
         historyLoaded = true
         noteSharedText()
+    }
+
+    /// A message you wrote somewhere else, like on your phone.
+    func addPrompt(_ text: String, id: String) {
+        guard !transcript.items.contains(where: { $0.id == id }) else { return }
+        hasLiveItems = true
+        refusal = nil
+        transcript.add(["type": "user", "uuid": .string(id), "message": ["role": "user", "content": .string(text)]])
     }
 
     /// Whether what was loaded starts with a summary, so there's more before it.

@@ -17,6 +17,17 @@ struct TerminalStoreTests {
         store.stop("t1")
         #expect(store.session(for: "t1") == nil)
     }
+
+    @Test func seesAQuestionWaitingForYou() async throws {
+        let store = TerminalStore()
+        defer { store.stopAll() }
+        func run(_ id: String, _ text: String) -> TerminalSession {
+            store.start(id: id, executable: "/bin/sh", arguments: ["-c", "printf '\(text)'; sleep 20"], directory: NSTemporaryDirectory(), environment: ["PATH": "/usr/bin:/bin"])
+        }
+        let trust = run("a", "Trust this folder? [y/N] "), enable = run("b", "Enable Remote Control? (y/n) "), waiting = run("c", "Trust it? [y/N] y\\nReady, waiting")
+        for _ in 0..<100 where !(trust.isAsking && enable.isAsking) { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(trust.isAsking && enable.isAsking && !waiting.isAsking)
+    }
 }
 
 /// What a program's output may do to the terminal that shows it.

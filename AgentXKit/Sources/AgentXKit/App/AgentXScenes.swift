@@ -185,15 +185,10 @@ private struct Sidebar: View {
             let phoneSynced = model.terminals.remoteControlled
             if !phoneSynced.isEmpty {
                 Section("On your phone") {
-                    ForEach(phoneSynced) { terminal in
-                        let c = model.sessions.conversations[terminal.id]
-                        Button {
-                            model.openSession(c?.sessionId ?? terminal.id)
-                        } label: {
-                            Label(c?.title ?? "Claude Code session", systemImage: "iphone.radiowaves.left.and.right")
-                                .lineLimit(1)
-                        }
-                        .buttonStyle(.plain)
+                    ForEach(model.phone.folders.filter(model.phone.isRunning), id: \.self) { folder in
+                        SettingsLink { Label((folder as NSString).lastPathComponent, systemImage: "iphone.radiowaves.left.and.right").lineLimit(1) }
+                            .buttonStyle(.plain)
+                            .help("You can start sessions here from your phone")
                     }
                 }
             }
@@ -208,6 +203,10 @@ private struct Sidebar: View {
                                     .foregroundStyle(c.liveState == .waiting ? .orange : .blue)
                                     .symbolEffect(.pulse, isActive: c.isWorking)
                                 Text(c.title).lineLimit(1)
+                                if c.phone == .on {
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "iphone").font(.caption).foregroundStyle(.secondary).accessibilityLabel("On your phone")
+                                }
                             }
                         }
                         .buttonStyle(.plain)

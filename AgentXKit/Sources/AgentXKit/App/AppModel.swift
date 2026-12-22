@@ -67,6 +67,8 @@ public final class AppModel {
     let projectFiles = ProjectFileStore()
     /// Terminal tab processes (kept alive across tab and session switches).
     public let terminals = TerminalStore()
+    /// Folders you can start sessions in from your phone.
+    let phone: PhoneFolders
     /// The Mac's vitals (sampled only while something shows them).
     public let system = SystemMonitor()
     /// Your GitHub profile, contributions and repos (through the gh CLI).
@@ -165,6 +167,7 @@ public final class AppModel {
         self.automations = automations
         self.tasks = tasks
         sessions = SessionStore(client: client)
+        phone = PhoneFolders(terminals: terminals, defaults: defaults)
         usage = UsageStore(client: client)
         chatGPT = ChatGPTStore(client: client, defaults: defaults)
         taskRunner = TaskRunner(store: tasks, sessions: sessions)
@@ -240,6 +243,10 @@ public final class AppModel {
             self?.widgetWriter?.setNeedsWrite()
             self?.quitIfTasksDone()
         }
+        phone.program = { [weak self] in
+            guard let self, let claude = self.client.paths?.claude else { return nil }
+            return (claude, self.terminalEnvironment)
+        }
         sessions.titleOverride = { LocalTitles.shared[$0] }
         sessions.beforeStart = { [weak self] in await self?.securityReady?.value }
         usage.beforeRefresh = { [weak self] in await self?.securityReady?.value }
@@ -294,6 +301,7 @@ public final class AppModel {
         usage.start()
         automations.start()
         triggers.update()
+        phone.startAll()
         // Long tasks that were working, waiting, or paused by quitting carry on.
         Task { await taskRunner.resumeAll() }
         let writer = WidgetSnapshotWriter(model: self)
@@ -366,6 +374,7 @@ public final class AppModel {
         let live = sessions.liveOrStarting
         for c in live { await sessions.interrupt(c) }
         for c in live { await sessions.stop(c) }
+        phone.stopAll()
         activity.record(.killSwitch, "stopped",
                         detail: "Stopped \(live.count) running conversation\(live.count == 1 ? "" : "s") and \(runningTasks) long task\(runningTasks == 1 ? "" : "s"), denied \(pending.count) approval\(pending.count == 1 ? "" : "s") and paused automations (from \(source)).")
         NotificationManager.shared.postNotice(title: "AgentX stopped everything",
@@ -491,14 +500,11 @@ public final class AppModel {
         return env
     }
 
-    /// Run the real `claude` CLI on a conversation in its Terminal tab,
-    /// optionally with Remote Control so it continues from the Claude phone app.
-    public func openTerminal(for c: Conversation, remoteControl: Bool) {
+    /// Run the real `claude` CLI on a conversation in its Terminal tab.
+    public func openTerminal(for c: Conversation) {
         guard let claude = client.paths?.claude else { return }
-        var args = c.claudeId.map { ["--resume", $0] } ?? []
-        if remoteControl { args += ["--remote-control", String(c.title.prefix(50))] }
-        terminals.start(id: c.id, executable: claude, arguments: args, directory: c.cwd,
-                        environment: terminalEnvironment, remoteControl: remoteControl)
+        terminals.start(id: c.id, executable: claude, arguments: c.claudeId.map { ["--resume", $0] } ?? [], directory: c.cwd,
+                        environment: terminalEnvironment)
     }
 
     /// Start a Claude Code session in your home folder that explains the

@@ -113,6 +113,7 @@ public final class SessionStore {
     @ObservationIgnored var idleProcessTimeout: Duration = .seconds(600)
     /// How many non-running transcripts stay loaded in memory.
     static let loadedTranscriptLimit = 6
+    @ObservationIgnored var phoneDefaults: UserDefaults = .standard
     @ObservationIgnored var onApprovalRequested: ((ApprovalRequest) -> Void)?
     /// A Claude Code turn ended (`result` message): used to finish automation runs.
     @ObservationIgnored var onTurnFinished: ((Conversation, JSONValue) -> Void)?
@@ -216,11 +217,84 @@ public final class SessionStore {
     /// Close a live session's Claude Code process once it has sat idle for a while.
     private func scheduleIdleClose(_ c: Conversation) {
         idleTimers[c.id]?.cancel()
+        c.idleSince = Date()
+        // Your phone can only reach it while it runs.
+        if c.phone != .off { closeOldestOnPhone(); return }
         let timeout = idleProcessTimeout
         idleTimers[c.id] = Task { [weak self, weak c] in
             try? await Task.sleep(for: timeout)
             guard !Task.isCancelled, let self, let c, c.liveState == .idle, c.liveHandle != nil else { return }
             await self.stop(c)
+        }
+    }
+
+    // MARK: Phone
+
+    /// How many chats with nothing to do stay open for your phone (about 300 MB each).
+    static let phoneLimit = 5
+
+    private func closeOldestOnPhone() {
+        let waiting = liveConversations.filter { $0.phone != .off && $0.liveState == .idle }
+            .sorted { ($0.idleSince ?? .distantPast) > ($1.idleSince ?? .distantPast) }
+        for c in waiting.dropFirst(Self.phoneLimit) { Task { await stop(c) } }
+    }
+
+    /// Put a chat on your phone, or take it off. It stays the same session, in the same process.
+    func setPhone(_ on: Bool, for c: Conversation) async {
+        c.wantsPhone = on
+        await syncPhone(c)
+    }
+
+    func reconnectPhone(_ c: Conversation) async {
+        c.phone = .off
+        await syncPhone(c)
+    }
+
+    /// The setting changed: chats that are running follow it.
+    func applyPhoneSync() async {
+        for c in liveConversations { await syncPhone(c) }
+    }
+
+    private func syncPhone(_ c: Conversation) async {
+        let wanted = PhoneSync.current(phoneDefaults).wants(c)
+        guard wanted != (c.phone != .off) else { return }
+        if wanted, !c.isLive, await !startWithoutMessage(c) { return }
+        guard let handle = c.liveHandle else { return }
+        c.phone = wanted ? .connecting : .off
+        c.phoneURL = nil
+        do {
+            let found = try await client.call("session.phone", ["handle": .string(handle), "on": .bool(wanted), "name": .string(c.title)])
+            guard c.liveHandle == handle, wanted else {
+                if c.liveState == .idle { scheduleIdleClose(c) }   // it no longer has to stay open
+                return
+            }
+            if c.phone == .connecting { c.phone = .on }
+            c.phoneURL = found["url"]?.string.flatMap(URL.init)
+            idleTimers.removeValue(forKey: c.id)?.cancel()
+        } catch {
+            guard c.liveHandle == handle else { return }
+            c.phone = .off
+            c.wantsPhone = false   // not again with every message
+            c.error = wanted ? "Couldn't put this chat on your phone: \(error.localizedDescription)" : error.localizedDescription
+        }
+    }
+
+    /// Start a chat's process with nothing to do yet.
+    private func startWithoutMessage(_ c: Conversation) async -> Bool {
+        await c.inTurn {
+            if c.isLive { return true }
+            guard c.claudeId != nil else { return false }
+            c.liveState = .starting
+            do {
+                if let blocked = await self.blockedReason(.claude) { throw AgentError.remote(blocked) }
+                let result = try await self.client.call("session.start", self.startParameters(for: c, text: ""))
+                c.liveHandle = result["handle"]?.string
+                return c.liveHandle != nil
+            } catch {
+                c.liveState = nil
+                c.error = error.localizedDescription
+                return false
+            }
         }
     }
 
@@ -871,6 +945,7 @@ public final class SessionStore {
             if let mode = params["permissionMode"]?.string.flatMap(PermissionModeOption.init) { c.permissionMode = mode }
             c.knowsMode = true
             onSessionStarted?(c)
+            if c.phone == .off { Task { await syncPhone(c) } }
 
         case "session.mode":
             // Claude Code changed the mode itself (out of plan mode once you approve the plan).
@@ -883,6 +958,25 @@ public final class SessionStore {
             c.liveState = state
             if state == .idle { scheduleIdleClose(c) } else { idleTimers.removeValue(forKey: c.id)?.cancel() }
             if state == .idle { scheduleRefresh(after: .milliseconds(500)) }
+
+        case "session.phone":
+            guard let c = conversation(forHandle: handle), c.phone != .off else { return }
+            switch params["state"]?.string {
+            case "on": c.phone = .on
+            case "connecting": c.phone = .connecting
+            default: c.phone = .lost(params["detail"]?.string)
+            }
+
+        case "session.prompt":
+            // You wrote this on your phone.
+            guard let c = conversation(forHandle: handle) else { return }
+            if params["late"]?.bool == true {
+                Task { await reloadHistory(c) }   // it belongs before what's already here
+            } else {
+                for p in params["prompts"]?.array ?? [] {
+                    if let id = p["uuid"]?.string, let text = p["text"]?.string { c.addPrompt(text, id: id) }
+                }
+            }
 
         case "session.context":
             if let c = conversation(forHandle: handle), let context = ContextUsage(report: params) { c.context = context }
@@ -908,6 +1002,8 @@ public final class SessionStore {
             if let c = ended {
                 c.liveHandle = nil
                 c.liveState = nil
+                c.phone = .off
+                c.phoneURL = nil
                 c.draftText = ""
                 c.draftThinking = ""
                 if let error = params["error"]?.string { c.addNotice(error, isError: true) }
