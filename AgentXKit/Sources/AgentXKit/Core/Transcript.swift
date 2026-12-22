@@ -96,9 +96,11 @@ public struct TranscriptBuilder: Sendable {
             }
         case "system":
             if message["subtype"]?.string == "compact_boundary" {
-                put(TranscriptItem(id: uuid, kind: .notice("Conversation compacted", isError: false)))
+                put(TranscriptItem(id: uuid, kind: .notice("Claude summed up the chat so far to make room", isError: false)))
             } else if message["subtype"]?.string == "local_command", let answer = Self.commandOutput(message["content"]?.string) {
                 append(.assistant(answer), id: uuid)
+            } else if message["subtype"]?.string == "status", let problem = message["compact_error"]?.string {
+                put(TranscriptItem(id: uuid, kind: .notice("Couldn't sum up the chat: \(problem)", isError: true)))
             } else if message["subtype"]?.string == "notice", let text = message["text"]?.string {
                 put(TranscriptItem(id: uuid, kind: .notice(text, isError: false)))
             }

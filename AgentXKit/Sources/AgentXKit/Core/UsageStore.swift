@@ -37,10 +37,10 @@ public struct PlanUsage: Sendable, Equatable {
 enum UsageParser {
     /// Windows worth showing, in display order.
     static let known: [(key: String, label: String)] = [
-        ("five_hour", "Current session"),
-        ("seven_day", "This week"),
-        ("seven_day_opus", "This week · Opus"),
-        ("seven_day_sonnet", "This week · Sonnet"),
+        ("five_hour", "5-hour limit"),
+        ("seven_day", "Weekly limit"),
+        ("seven_day_opus", "Weekly limit · Opus"),
+        ("seven_day_sonnet", "Weekly limit · Sonnet"),
     ]
 
     static func parse(_ json: JSONValue, now: Date = Date()) -> PlanUsage? {
@@ -146,7 +146,7 @@ public final class UsageStore {
     }
 }
 
-/// Bars for each plan window: "Current session 61% · resets 1:20".
+/// Bars for each plan window: "5-hour limit 61% · resets 1:20".
 struct UsageMeter: View {
     let usage: PlanUsage
     var compact = false

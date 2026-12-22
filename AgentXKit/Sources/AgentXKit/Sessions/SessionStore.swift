@@ -809,6 +809,9 @@ public final class SessionStore {
             if state == .idle { scheduleIdleClose(c) } else { idleTimers.removeValue(forKey: c.id)?.cancel() }
             if state == .idle { scheduleRefresh(after: .milliseconds(500)) }
 
+        case "session.context":
+            if let c = conversation(forHandle: handle), let context = ContextUsage(report: params) { c.context = context }
+
         case "session.event":
             guard let message = params["message"] else { return }
             if message["type"]?.string == "rate_limit_event", let info = message["rate_limit_info"].flatMap(RateLimitInfo.init) {

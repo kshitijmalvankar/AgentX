@@ -49,6 +49,8 @@ struct ConversationView: View {
                             if EngineSwitch.isShown(for: conversation, chatGPTReady: model.chatGPT.isReady) { EngineSwitch(conversation: conversation) }
                             // The other one's model and effort come back once it has answered.
                             if conversation.nextEngine == nil { SessionControls(conversation: conversation) }
+                            Spacer(minLength: 8)
+                            LimitsButton(conversation: conversation)
                         }
                     }
                     .onChange(of: [next.rawValue, String(conversation.items.count), String(conversation.isLive)], initial: true) {
@@ -343,7 +345,7 @@ private struct LiveTail: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 12)
             } else if conversation.liveState == .running || conversation.liveState == .starting {
-                WorkingIndicator(text: conversation.draftThinking.isEmpty ? "Working…" : "Thinking…")
+                WorkingIndicator(text: conversation.isSummingUp ? "Summing up the chat…" : conversation.draftThinking.isEmpty ? "Working…" : "Thinking…")
                     .padding(.top, 12)
                     .transition(.opacity)
             }
@@ -690,7 +692,6 @@ struct SessionControls: View {
                 }
                 .help("What Claude may do without asking: \(conversation.permissionMode.explanation)")
             }
-            Spacer()
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.visible)

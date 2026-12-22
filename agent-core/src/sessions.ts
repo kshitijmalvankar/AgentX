@@ -41,6 +41,7 @@ import { codexService } from "./codex.ts";
 import { inOneList, inOrder, linkToClaude, listChats, readChat, type Row } from "./codexChats.ts";
 import { CodexSession } from "./codexSession.ts";
 import { chatCommands, merged, projectCommands, type ChatCommand } from "./commands.ts";
+import { contextReport } from "./context.ts";
 import { defaultByName, settingsNameAModel } from "./defaultModel.ts";
 import { datedByLastMessage, lastMessageId } from "./lastActivity.ts";
 import { agentxServer, askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
@@ -304,6 +305,7 @@ class LiveSession {
       for await (const message of this.q) {
         this.observe(message);
         notify("session.event", { handle: this.handle, message });
+        this.noteContext(message);
       }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
@@ -333,6 +335,18 @@ class LiveSession {
       this.setState("idle");
     }
   }
+
+  /** Say how full the chat is when it starts, after each turn, and now and then while Claude works. */
+  private noteContext(message: SDKMessage): void {
+    const settled = message.type === "result" || (message.type === "system" && (message.subtype === "init" || message.subtype === "compact_boundary"));
+    if (!settled && (message.type !== "assistant" || message.parent_tool_use_id || Date.now() - this.contextAt < 5000)) return;
+    this.contextAt = Date.now();
+    // The quick count: Claude Code answers it from what it knows, without asking the model.
+    this.q.getContextUsage({ detail: "summary" })
+      .then((c) => notify("session.context", { handle: this.handle, ...contextReport(c) }))
+      .catch(() => {});   // the session is closing
+  }
+  private contextAt = 0;
 
   private setState(state: SessionState): void {
     if (this.state === state) return;

@@ -111,8 +111,8 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
     /// Shown in the widget gallery and while there's no data yet.
     public static let preview = WidgetSnapshot(
         planLabel: "Claude Pro",
-        usage: [.init(label: "Current session", fraction: 0.42, resetsAt: Date().addingTimeInterval(7200)),
-                .init(label: "This week", fraction: 0.18, resetsAt: Date().addingTimeInterval(3 * 86_400))],
+        usage: [.init(label: "5-hour limit", fraction: 0.42, resetsAt: Date().addingTimeInterval(7200)),
+                .init(label: "Weekly limit", fraction: 0.18, resetsAt: Date().addingTimeInterval(3 * 86_400))],
         runningSessions: 1, waitingApprovals: 1,
         activity: [.init(title: "Fix the login bug", state: "Needs approval")],
         vitals: .init(cpu: 0.23, memoryUsed: 11 << 30, memoryTotal: 16 << 30, memoryPressure: "Normal",

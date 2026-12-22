@@ -158,6 +158,12 @@ npm install --prefix agent-core --save-exact --ignore-scripts @anthropic-ai/clau
 
 Run the tests, commit, then `scripts/install.sh`.
 
+### Context and plan limits
+
+The end of the row under the message field shows how full the chat is and how much of your plan is used, such as "Context 14% · Plan 61%". Click it for the details: what takes up the room, each plan limit with its reset time, and **Sum Up Now**. That runs Claude Code's `/compact`: Claude replaces the chat so far with a summary and goes on from that. It also happens by itself when a chat is nearly full.
+
+The count comes from Claude Code (`getContextUsage`) and costs nothing. For a chat that isn't running, it's worked out from the last answer.
+
 ### Phone sync for Claude Code sessions
 
 **Continue on phone** runs the session in the Terminal tab with Claude Code's Remote Control (`claude --resume <id> --remote-control`). The session then appears in the Claude app on your phone under **Code**. Messages you send from your phone run on your Mac and show up in AgentX. The first time, answer Remote Control's one-time prompt in that terminal. Remote Control needs a Pro or higher plan, and it doesn't work with API keys.

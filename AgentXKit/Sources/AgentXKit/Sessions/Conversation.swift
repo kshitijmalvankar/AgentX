@@ -69,6 +69,10 @@ public final class Conversation: Identifiable {
     public var model: String?
     /// Claude's model for the last answer on disk.
     private var lastModel: String?
+    /// How full the chat is, as Claude Code counts it while it runs, or from its last answer on disk.
+    var context: ContextUsage?
+    /// Claude is summing up the chat to make room.
+    private(set) var isSummingUp = false
     /// The model the next message goes to; nil for the default.
     var currentModel: String? { model == Self.defaultModel ? nil : model ?? (engine == .claude && claudeId != nil ? lastModel : nil) }
     static let defaultModel = "default"
@@ -283,7 +287,10 @@ public final class Conversation: Identifiable {
         historyCount = count
         if let uuid = messages.last?["uuid"]?.string { lastHistoryUUID = uuid }
         let answer = messages.last { $0["type"]?.string == "assistant" && $0["engine"]?.string != ChatEngine.chatgpt.rawValue && !TranscriptBuilder.isFromClaudeCode($0) }
-        if let used = answer?["message"]?["model"]?.string { lastModel = used }
+        if let used = answer?["message"]?["model"]?.string {
+            lastModel = used
+            if !isLive, let size = ContextUsage(lastAnswer: answer?["message"], model: used) { context = size }
+        }
     }
 
     /// Free the transcript (it's reloaded from disk when shown again).
@@ -370,10 +377,12 @@ public final class Conversation: Identifiable {
             transcript.add(message, live: true)
             hasLiveItems = true
         case "user", "system":
+            if message["subtype"]?.string == "status" { isSummingUp = message["status"]?.string == "compacting" }
             transcript.add(message, live: true)
             hasLiveItems = true
         case "result":
             clearDraft()
+            isSummingUp = false
             transcript.add(message, live: true)
             hasLiveItems = true
         default:
