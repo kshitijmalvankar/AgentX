@@ -22,11 +22,11 @@ test("lines end at newlines only, and partial lines wait for the rest", () => {
 });
 
 test("a message of many MB is read without going over it again and again", () => {
-  const text = JSON.stringify({ d: "x".repeat(32_000_000) }) + "\n";
+  const text = JSON.stringify({ d: "x".repeat(96_000_000) }) + "\n";
   const reader = new LineReader(), start = performance.now();
   let got: string[] = [];
   for (let i = 0; i < text.length; i += 65_536) got = got.concat(reader.push(text.slice(i, i + 65_536)));
   assert.equal(got.length, 1);
   assert.equal(got[0].length, text.length - 1);
-  assert.ok(performance.now() - start < 400, `${performance.now() - start} ms`); // it was over a second
+  assert.ok(performance.now() - start < 4_000, `${performance.now() - start} ms`); // going over it again takes about 10 s
 });

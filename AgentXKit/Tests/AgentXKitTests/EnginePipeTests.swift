@@ -24,7 +24,7 @@ struct EnginePipeTests {
         var buffer = LineBuffer()
         for _ in 0..<500 { #expect(buffer.append(piece).isEmpty) }
         #expect(buffer.append(Data([0x0A])).first?.count == 500 * 65_536)
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < .seconds(10))
     }
 
     /// Nobody reads until everything is written, and a pipe holds only 64 KB: a write that waited

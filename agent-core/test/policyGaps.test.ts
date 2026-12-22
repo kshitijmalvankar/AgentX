@@ -180,5 +180,5 @@ test("odd and huge input is read quickly", () => {
   for (const input of [undefined, null, {}, { command: 5 }, { command: null }, { file_path: 7 }, { paths: [1, null, {}] }, { file_path: "\u0000" }]) {
     for (const t of ["Bash", "Read", "Grep", "Glob", "Write", "mcp__agentx__apps_open", "mcp__agentx__files_move"]) policy({ initialTaint: "x" }).beforeTool(t, input);
   }
-  assert.ok(performance.now() - start < 1_500, `${performance.now() - start} ms`);
+  assert.ok(performance.now() - start < 5_000, `${performance.now() - start} ms`);
 });

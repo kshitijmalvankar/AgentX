@@ -88,7 +88,7 @@ struct PathGuardTests {
         for i in 0..<20_000 { _ = PathGuard.reason(forPath: "/Users/alex/Documents/Notes/2026/Folder \(i % 40)/A longer document name \(i).md", home: home, exceptions: []) }
         let time = ContinuousClock.now - start
         print("path guard: 20,000 files in \(time)")
-        #expect(time < .seconds(1.5))
+        #expect(time < .seconds(3))   // about 0.5 s here and 1 s on GitHub; 8 times that before it was fixed
     }
 
     @Test func projectFoldersAreTrustedButNotWhereDownloadsLand() throws {

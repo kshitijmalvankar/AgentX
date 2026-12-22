@@ -2,6 +2,8 @@ import Foundation
 import Testing
 @testable import AgentXKit
 
+/// The limits on time are far from what's normal and far from what a fault would take, because a busy
+/// or slow Mac (GitHub's) can need seconds just to start a program.
 @Suite("Running command-line programs")
 struct ProcessRunnerTests {
     @Test func returnsOutputErrorsAndStatus() async throws {
@@ -14,9 +16,9 @@ struct ProcessRunnerTests {
     @Test func stopsAProgramThatTakesTooLong() async throws {
         let start = Date()
         await #expect(throws: ToolError.self) {
-            _ = try await ProcessRunner.run("/bin/sleep", ["10"], timeout: 0.5)
+            _ = try await ProcessRunner.run("/bin/sleep", ["30"], timeout: 0.5)
         }
-        #expect(Date().timeIntervalSince(start) < 3)
+        #expect(Date().timeIntervalSince(start) < 20)
     }
 
     @Test func readsLargeOutput() async throws {
@@ -26,9 +28,9 @@ struct ProcessRunnerTests {
 
     @Test func aProgramLeftRunningInTheBackgroundDoesntHoldItUp() async throws {
         let start = Date()
-        let result = try await ProcessRunner.run("/bin/sh", ["-c", "sleep 20 & echo started"])
+        let result = try await ProcessRunner.run("/bin/sh", ["-c", "sleep 30 & echo started"])
         #expect(result.stdout == "started\n")
-        #expect(Date().timeIntervalSince(start) < 3.5)
+        #expect(Date().timeIntervalSince(start) < 20)
     }
 
     @Test func manyAtOnceAllFinish() async throws {
@@ -46,9 +48,9 @@ struct ProcessRunnerTests {
     @Test func aProgramThatIgnoresBeingAskedIsEnded() async throws {
         let start = Date()
         await #expect(throws: ToolError.self) {
-            _ = try await ProcessRunner.run("/bin/sh", ["-c", "trap '' TERM; while true; do sleep 0.1; done"], timeout: 0.3)
+            _ = try await ProcessRunner.run("/bin/sh", ["-c", "trap '' TERM; for i in $(seq 300); do sleep 0.1; done"], timeout: 0.3)
         }
-        #expect(Date().timeIntervalSince(start) < 6)
+        #expect(Date().timeIntervalSince(start) < 20)
     }
 
     @Test func aCrashIsntCalledSlow() async throws {
@@ -58,11 +60,11 @@ struct ProcessRunnerTests {
 
     @Test func stoppingTheTaskStopsTheProgram() async throws {
         let start = Date()
-        let task = Task { try await ProcessRunner.run("/bin/sleep", ["20"]) }
+        let task = Task { try await ProcessRunner.run("/bin/sleep", ["30"]) }
         try await Task.sleep(for: .milliseconds(200))
         task.cancel()
         await #expect(throws: CancellationError.self) { _ = try await task.value }
-        #expect(Date().timeIntervalSince(start) < 5)
+        #expect(Date().timeIntervalSince(start) < 20)
     }
 
     @Test func aMissingProgramThrows() async {
