@@ -498,17 +498,7 @@ public final class SessionStore {
 
     @discardableResult
     func send(_ text: String, in c: Conversation, to engine: ChatEngine?, sharing shared: SharedChat?, images: [JSONValue] = [], taint: String? = nil) async -> Bool {
-        // One at a time: a second message sent while the first one starts Claude would start another on the same chat.
-        let before = c.sending
-        let mine = Task {
-            await before?.value
-            return await sendNow(text, in: c, to: engine, sharing: shared, images: images, taint: taint)
-        }
-        let sending = Task { _ = await mine.value }
-        c.sending = sending
-        let sent = await mine.value
-        if c.sending == sending { c.sending = nil }
-        return sent
+        await c.inTurn { await self.sendNow(text, in: c, to: engine, sharing: shared, images: images, taint: taint) }
     }
 
     private func sendNow(_ text: String, in c: Conversation, to engine: ChatEngine?, sharing shared: SharedChat?, images: [JSONValue], taint: String?) async -> Bool {

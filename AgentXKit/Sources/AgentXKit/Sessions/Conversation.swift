@@ -147,7 +147,25 @@ public final class Conversation: Identifiable {
     }
     public var isLive: Bool { liveHandle != nil }
     /// The message on its way to the assistant. The next one waits for it.
-    @ObservationIgnored var sending: Task<Void, Never>?
+    @ObservationIgnored private(set) var sending: Task<Void, Never>?
+
+    /// Sends one message at a time: a second one sent while the first starts Claude would start
+    /// another on the same chat. Not inlined: Swift 6.4 crashes building the release app when
+    /// this ends up inside a caller that has just made the chat.
+    @inline(never)
+    func inTurn(_ send: @escaping @MainActor () async -> Bool) async -> Bool {
+        let before = sending
+        let mine = Task {
+            await before?.value
+            return await send()
+        }
+        let place = Task { _ = await mine.value }
+        sending = place
+        let sent = await mine.value
+        if sending == place { sending = nil }
+        return sent
+    }
+
     public var isWorking: Bool { liveState == .running || liveState == .starting || liveState == .waiting }
     public var projectName: String { (cwd as NSString).lastPathComponent }
 
