@@ -83,8 +83,8 @@ public struct TranscriptBuilder: Sendable {
                 costUSD: message["total_cost_usd"]?.number,
                 turns: message["num_turns"]?.int
             ))))
-            if message["is_error"]?.bool == true, let errors = message["errors"]?.array {
-                let text = errors.compactMap(\.string).joined(separator: "\n")
+            if message["is_error"]?.bool == true {
+                let text = Self.errors(in: message).joined(separator: "\n")
                 if !text.isEmpty { put(TranscriptItem(id: uuid + "-err", kind: .notice(text, isError: true))) }
             }
         case "system":
@@ -96,6 +96,12 @@ public struct TranscriptBuilder: Sendable {
         default:
             break
         }
+    }
+
+    /// What went wrong in a turn, without Claude Code's notes to itself ("[ede_diagnostic] result_type=user …",
+    /// which is all there is when you stopped it).
+    static func errors(in result: JSONValue) -> [String] {
+        (result["errors"]?.array ?? []).compactMap(\.string).filter { !$0.hasPrefix("[ede_diagnostic]") }
     }
 
     /// Claude Code wrote this in place of an answer: "You've hit your 5-hour limit", or that the request failed.

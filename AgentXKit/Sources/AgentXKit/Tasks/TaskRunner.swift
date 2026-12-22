@@ -230,7 +230,7 @@ final class TaskRunner {
         let turn = turns[task.id] ?? TurnState()
         turns[task.id] = TurnState()
         let isError = result["is_error"]?.bool ?? false
-        let errorText = result["result"]?.string ?? result["errors"]?.array?.compactMap(\.string).first
+        let errorText = result["result"]?.string ?? TranscriptBuilder.errors(in: result).first
         let outcome = TurnOutcome(finished: turn.finished, stoppedByYou: turn.stoppedByYou, isError: isError,
                                   errorText: errorText, usedTools: turn.usedTools, progressChanged: turn.progressChanged,
                                   rateLimit: turn.rateLimit)

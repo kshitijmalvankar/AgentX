@@ -492,6 +492,9 @@ private struct ResultFooter: View {
         if summary.isError, summary.subtype == "success" {
             // Claude Code ended the turn by saying what went wrong, right above.
             EmptyView()
+        } else if summary.isError, summary.subtype == "error_during_execution" {
+            // You stopped it, or something went wrong and is right below.
+            Text("Stopped").font(.caption2).foregroundStyle(.tertiary)
         } else if summary.isError {
             Label("Stopped: \(summary.subtype.replacingOccurrences(of: "_", with: " "))", systemImage: "exclamationmark.triangle")
                 .font(.caption)

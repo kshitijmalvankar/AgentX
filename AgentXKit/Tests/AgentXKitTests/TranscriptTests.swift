@@ -90,7 +90,24 @@ struct TranscriptBuilderTests {
 struct ToolPresentationTests {
     @Test func summarizesCommonTools() {
         #expect(ToolPresentation.summary(name: "Bash", input: ["command": "ls", "description": "List files"], cwd: nil) == "List files")
+        // A deletion you refused didn't happen, and doesn't say it did.
+        var trash = ToolCall(id: "1", name: "mcp__agentx__files_trash", input: ["path": "/Users/alex/Desktop/old.pdf"])
+        #expect(ToolPresentation.outcome(of: trash, cwd: nil) == nil)
+        trash.result = "The user declined this action."; trash.isError = true
+        #expect(ToolPresentation.outcome(of: trash, cwd: nil)?.title == "Not allowed: Move “old.pdf” to the Trash")
+        trash.result = "No such file."
+        #expect(ToolPresentation.outcome(of: trash, cwd: nil)?.title == "Didn't work: Move “old.pdf” to the Trash")
         #expect(ToolPresentation.summary(name: "Edit", input: ["file_path": "/p/app/src/a.swift"], cwd: "/p/app") == "src/a.swift")
         #expect(ToolPresentation.displayName("mcp__agentx__calendar_list") == "agentx · calendar_list")
+    }
+
+    /// Stopping Claude isn't an error to read about.
+    @Test func stoppingShowsNoDiagnostics() throws {
+        var b = TranscriptBuilder()
+        b.add(["type": "result", "uuid": "r1", "subtype": "error_during_execution", "is_error": true,
+               "errors": ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"]])
+        #expect(b.items.count == 1)
+        b.add(["type": "result", "uuid": "r2", "subtype": "error_during_execution", "is_error": true, "errors": ["[ede_diagnostic] x", "The network is down."]])
+        #expect(b.items.last?.kind == .notice("The network is down.", isError: true))
     }
 }

@@ -131,6 +131,16 @@ enum ToolPresentation {
         }
     }
 
+    /// The line for a call that didn't happen or went wrong, so it doesn't say "Moved to Trash" about a file
+    /// that's still there. Nil when it worked or is still going.
+    static func outcome(of call: ToolCall, cwd: String?) -> (title: String, detail: String)? {
+        guard call.isError, let result = call.result, call.name != "MakePicture" else { return nil }
+        let refused = ["The user declined", "The user doesn't want", "The user pressed Stop", "hook error: AgentX", "AgentX blocks", "AgentX doesn't"]
+            .contains { result.contains($0) }
+        let request = request(name: call.name, input: call.input, cwd: cwd)
+        return ("\(refused ? "Not allowed" : "Didn't work"): \(request.title)", request.detail ?? "")
+    }
+
     /// What a Mac tool would do, as a request ("Add an event").
     static let agentxRequest: [String: String] = [
         "calendar_create_event": "Add an event", "reminders_create": "Add a reminder", "reminders_complete": "Complete a reminder",

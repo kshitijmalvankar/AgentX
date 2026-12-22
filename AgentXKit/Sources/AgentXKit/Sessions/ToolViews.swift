@@ -23,7 +23,7 @@ struct ToolCallCard: View {
     @State private var hovering = false
 
     var body: some View {
-        let activity = ToolPresentation.activity(name: call.name, input: call.input, cwd: cwd)
+        let activity = ToolPresentation.outcome(of: call, cwd: cwd) ?? ToolPresentation.activity(name: call.name, input: call.input, cwd: cwd)
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
