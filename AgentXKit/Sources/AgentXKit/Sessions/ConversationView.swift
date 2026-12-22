@@ -60,6 +60,7 @@ struct ConversationView: View {
                 PlanTab(conversation: conversation)
             case .terminal:
                 TerminalTab(conversation: conversation, startPhoneSync: startPhoneSync)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)   // keeps the header at the top
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
