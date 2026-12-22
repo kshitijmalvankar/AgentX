@@ -63,6 +63,7 @@ public final class AppModel {
 
     public let client = AgentClient()
     public let sessions: SessionStore
+    let skills = SkillStore()
     /// Terminal tab processes (kept alive across tab and session switches).
     public let terminals = TerminalStore()
     /// The Mac's vitals (sampled only while something shows them).
@@ -241,6 +242,12 @@ public final class AppModel {
         sessions.titleOverride = { LocalTitles.shared[$0] }
         sessions.beforeStart = { [weak self] in await self?.securityReady?.value }
         usage.beforeRefresh = { [weak self] in await self?.securityReady?.value }
+        skills.load = { [weak self] folder, handle in
+            guard let self else { return [] }
+            await securityReady?.value   // it may start a Claude Code of its own
+            return try await self.client.call("commands.list", ["cwd": .string(folder), "handle": .optional(handle)])["commands"]?
+                .decode([ChatCommand].self) ?? []
+        }
         sessions.chatGPTBlockedReason = { [weak self] in await self?.chatGPT.blockedReason() }
         automations.onRunUpdate = { [weak self] run in
             let action = run.status == .running ? "started" : run.status.rawValue

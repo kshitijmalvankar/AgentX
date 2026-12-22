@@ -136,6 +136,16 @@ Apple's on-device model does the sorting, so choosing uses no plan and nothing l
 | Long tasks, phone sync, Terminal | Yes | No |
 | Kept in | a Claude Code session | AgentX's data folder, on this Mac |
 
+### Skills and commands
+
+Type `/` in a chat or session, or click the wand under the message field, and pick one: ↑ ↓ to move, Return or Tab to take it, Esc to close. Type more letters to search by name or by what it does. Then add what it should work on ("/pdf put these two together") and send. The list has:
+
+- your own skills (`~/.claude/skills`), those from your plugins, and the ones turned on in your claude.ai account
+- the project's (`.claude/skills` and `.claude/commands`), in its sessions
+- Claude Code's commands that make sense in a chat, like `/context`, `/compact` and `/code-review`
+
+It's read again each time you open it, so a new skill is there right away. Skills are Claude's: ChatGPT can't run them.
+
 ### Phone sync for Claude Code sessions
 
 **Continue on phone** runs the session in the Terminal tab with Claude Code's Remote Control (`claude --resume <id> --remote-control`). The session then appears in the Claude app on your phone under **Code**. Messages you send from your phone run on your Mac and show up in AgentX. The first time, answer Remote Control's one-time prompt in that terminal. Remote Control needs a Pro or higher plan, and it doesn't work with API keys.

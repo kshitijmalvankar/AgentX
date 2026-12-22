@@ -46,6 +46,9 @@ public struct TranscriptItem: Identifiable, Sendable, Equatable {
 /// - history (`getSessionMessages`): `{type, uuid, message: {role, content}}`
 /// - live SDK events: `{type: "assistant" | "user" | "result" | ..., message: {...}}`
 public struct TranscriptBuilder: Sendable {
+    /// Stands for a picture in a message; the picture itself is not kept in memory.
+    static let picture = "[image]"
+
     public private(set) var items: [TranscriptItem] = []
     private var toolIndex: [String: Int] = [:]
     /// The ids in `items`, so finding out whether one is taken doesn't go through all of them.
@@ -67,6 +70,10 @@ public struct TranscriptBuilder: Sendable {
 
         switch message["type"]?.string {
         case "assistant":
+            if let answer = Self.commandOutput(message["local_command_source"]?.string) {
+                append(.assistant(answer), id: uuid)
+                return
+            }
             if Self.isFromClaudeCode(message) {
                 let text = (message["message"]?["content"] ?? .null).flattenedText.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty { append(.notice(text, isError: true), id: uuid) }
@@ -90,12 +97,21 @@ public struct TranscriptBuilder: Sendable {
         case "system":
             if message["subtype"]?.string == "compact_boundary" {
                 put(TranscriptItem(id: uuid, kind: .notice("Conversation compacted", isError: false)))
+            } else if message["subtype"]?.string == "local_command", let answer = Self.commandOutput(message["content"]?.string) {
+                append(.assistant(answer), id: uuid)
             } else if message["subtype"]?.string == "notice", let text = message["text"]?.string {
                 put(TranscriptItem(id: uuid, kind: .notice(text, isError: false)))
             }
         default:
             break
         }
+    }
+
+    /// What a command like /context answered. Claude Code wraps it in a tag, and may colour it for a terminal.
+    static func commandOutput(_ text: String?) -> String? {
+        guard let text, let out = tag("local-command-stdout", in: text) else { return nil }
+        let plain = out.replacing(#/\u{1B}\[[0-9;]*m/#, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return plain.isEmpty ? nil : plain
     }
 
     /// What went wrong in a turn, without Claude Code's notes to itself ("[ede_diagnostic] result_type=user …",
@@ -175,7 +191,7 @@ public struct TranscriptBuilder: Sendable {
             case "picture":
                 if let path = block["path"]?.string { append(.picture(path: path, description: block["description"]?.string ?? ""), id: id) }
             case "image":
-                append(role == "assistant" ? .assistant("[image]") : .user("[image]"), id: id)
+                append(role == "assistant" ? .assistant(Self.picture) : .user(Self.picture), id: id)
             default:
                 break
             }
@@ -190,12 +206,11 @@ public struct TranscriptBuilder: Sendable {
         if trimmed.hasPrefix("[Request interrupted") { append(.notice("Interrupted", isError: false), id: id); return }
         if let command = Self.tag("command-name", in: trimmed) {
             let args = Self.tag("command-args", in: trimmed) ?? ""
-            append(.notice("Ran \(command) \(args)".trimmingCharacters(in: .whitespaces), isError: false), id: id)
+            append(.user("\(command) \(args)".trimmingCharacters(in: .whitespaces)), id: id)   // as you typed it
             return
         }
         if trimmed.hasPrefix("<local-command-stdout>") {
-            let out = Self.tag("local-command-stdout", in: trimmed) ?? ""
-            if !out.isEmpty { append(.notice(out, isError: false), id: id) }
+            if let answer = Self.commandOutput(trimmed) { append(.assistant(answer), id: id) }
             return
         }
         // Screen context sent with a message shows as a short note, not the whole block.

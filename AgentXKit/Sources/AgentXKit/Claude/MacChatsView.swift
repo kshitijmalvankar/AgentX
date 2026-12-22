@@ -164,7 +164,7 @@ private struct MacChatHome: View {
                 }
                 .frame(maxWidth: 640)
             }
-            Composer(text: $draft, isWorking: false, recipient: engine.name, send: ask, stop: {}) {
+            Composer(text: $draft, isWorking: false, recipient: engine.name, skills: SkillSource(folder: AssistantWorkspace.path), send: ask, stop: {}) {
                 if isChoosing {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
@@ -202,6 +202,10 @@ private struct MacChatHome: View {
     }
 
     private func ask(_ text: String) {
+        // A skill is Claude's, whoever is picked.
+        if let name = text.split(separator: " ").first, model.skills.commands(in: AssistantWorkspace.path).contains(where: { "/" + $0.name == name }) {
+            return send(text)
+        }
         isChoosing = true
         Task {
             let byClick = chooser.isYourClick, plan = await chooser.plan(for: text, in: model.chatSituation)

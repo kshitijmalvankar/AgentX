@@ -40,6 +40,7 @@ import { AsyncQueue } from "./asyncQueue.ts";
 import { codexService } from "./codex.ts";
 import { inOneList, inOrder, linkToClaude, listChats, readChat, type Row } from "./codexChats.ts";
 import { CodexSession } from "./codexSession.ts";
+import { chatCommands, merged, projectCommands, type ChatCommand } from "./commands.ts";
 import { defaultByName, settingsNameAModel } from "./defaultModel.ts";
 import { datedByLastMessage, lastMessageId } from "./lastActivity.ts";
 import { agentxServer, askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
@@ -393,6 +394,11 @@ class LiveSession {
     this.reportTaint(this.policy.taint, "context");
   }
 
+  /** What "/" can start in this session: with its project's skills, and any found while it works. */
+  async commands(): Promise<ChatCommand[]> {
+    return chatCommands(await this.q.supportedCommands());
+  }
+
   /** Plan usage through this session's own process (no extra process needed). */
   usage() {
     return this.q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
@@ -532,6 +538,8 @@ export function toPermissionResult(answer: PermissionAnswer, suggestions: Parame
 }
 
 const live = new Map<string, LiveSession>();
+/** Your skills and Claude Code's commands, as the last short-lived process gave them. */
+let yourCommands: Promise<ChatCommand[]> | undefined;
 /** The name of the model Claude Code's list calls the default. */
 let listedDefault: Promise<string | undefined> | undefined;
 
@@ -609,6 +617,15 @@ export function registerSessionHandlers(): void {
     }),
   );
 
+  // What "/" offers in a chat: from its own Claude Code when that runs, otherwise yours plus the project's files.
+  handle("commands.list", async (p: { cwd: string; handle?: string | null }) => {
+    const running = p.handle ? live.get(p.handle) : undefined;
+    if (running) return { commands: await running.commands() };
+    yourCommands ??= withProbe(async (q) => chatCommands((await q.initializationResult()).commands));
+    yourCommands.catch(() => { yourCommands = undefined; });
+    return { commands: merged(await projectCommands(p.cwd), await yourCommands) };
+  });
+
   // Account and plan usage from one short-lived Claude Code process (startup).
   handle("account.snapshot", () => {
     // A chat started meanwhile waits for this answer instead of asking again.
@@ -618,6 +635,7 @@ export function registerSessionHandlers(): void {
     return withProbe(async (q) => {
       const init = await q.initializationResult();
       model.resolve(defaultByName(init.models));
+      yourCommands = Promise.resolve(chatCommands(init.commands));
       let usage: unknown = null;
       try {
         usage = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });

@@ -74,7 +74,17 @@ struct TranscriptBuilderTests {
         var b = TranscriptBuilder()
         b.add(try json(#"{"type":"user","uuid":"u1","message":{"role":"user","content":"<command-name>/clear</command-name><command-args></command-args>"}}"#))
         b.add(try json(#"{"type":"user","uuid":"u2","message":{"role":"user","content":"<system-reminder>internal</system-reminder>"}}"#))
-        #expect(b.items.map(\.kind) == [.notice("Ran /clear", isError: false)])
+        #expect(b.items.map(\.kind) == [.user("/clear")])
+    }
+
+    @Test func aCommandsAnswerIsAReplyNotAnError() throws {
+        var b = TranscriptBuilder()
+        let out = "<local-command-stdout>## Context\\n\\u001b[1mModel:\\u001b[22m Opus</local-command-stdout>"
+        b.add(try json(#"{"type":"assistant","uuid":"a1","local_command_source":"\#(out)","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"raw"}]}}"#), live: true)
+        b.add(try json(#"{"type":"system","subtype":"local_command","uuid":"s1","content":"\#(out)"}"#))
+        b.add(try json(#"{"type":"user","uuid":"u1","message":{"role":"user","content":"<local-command-stdout></local-command-stdout>"}}"#))
+        b.add(try json(#"{"type":"assistant","uuid":"a2","error":"rate_limit","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit"}]}}"#))
+        #expect(b.items.map(\.kind) == [.assistant("## Context\nModel: Opus"), .assistant("## Context\nModel: Opus"), .notice("You've hit your limit", isError: true)])
     }
 
     @Test func resultMessagesBecomeSummaries() throws {

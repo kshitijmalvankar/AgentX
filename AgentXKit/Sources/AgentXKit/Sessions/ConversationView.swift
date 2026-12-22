@@ -42,7 +42,8 @@ struct ConversationView: View {
                     TerminalHostedNote(phoneSync: terminal.remoteControl) { tab = .terminal }
                 } else {
                     ChatSwitchCard(conversation: conversation, draft: $draft, unseen: unseen, share: $share)
-                    Composer(text: $draft, isWorking: conversation.isWorking, recipient: next.name, send: send,
+                    Composer(text: $draft, isWorking: conversation.isWorking, recipient: next.name,
+                             skills: next == .claude ? SkillSource(folder: conversation.cwd, handle: conversation.liveHandle) : nil, send: send,
                              stop: { Task { await store.interrupt(conversation) } }) {
                         HStack(spacing: 14) {
                             if EngineSwitch.isShown(for: conversation, chatGPTReady: model.chatGPT.isReady) { EngineSwitch(conversation: conversation) }
@@ -503,16 +504,36 @@ private struct ResultFooter: View {
             Text("Done in \(duration)")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
+    @Environment(AppModel.self) private var model
                 .help(summary.costUSD.map { String(format: "Estimated API-equivalent cost: $%.4f (your plan covers this)", $0) } ?? "")
         }
     }
 
+    /// Where "/" finds skills; nil where there are none (ChatGPT).
+    var skills: SkillSource?
     private var duration: String? {
         guard let ms = summary.durationMs else { return nil }
         let seconds = max(1, Int(ms / 1000))
         return seconds >= 60 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds)s"
     }
 }
+    /// The skill Return picks.
+    @State private var selected = 0
+    /// You closed the list with Esc: it stays closed for this message.
+    @State private var closed = false
+    /// Opened with the button over a message you've already begun: the skill goes in front of it.
+    @State private var browsing = false
+
+    /// What to look for among the skills; nil when the list is closed.
+    private var query: String? {
+        guard skills != nil, !closed else { return nil }
+        return browsing ? "" : ChatCommand.query(in: text)
+    }
+
+    private var matches: [ChatCommand] {
+        guard let query, let skills else { return [] }
+        return model.skills.commands(in: skills.folder).matching(query)
+    }
 
 // MARK: - Composer
 
@@ -529,12 +550,52 @@ struct Composer<Controls: View>: View {
     @State private var sent = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             field
-            controls
-                .padding(.leading, 6)
+                .overlay(alignment: .top) {
+                    // Grows upwards from a line along the field's top edge.
+                    Color.clear.frame(height: 0).overlay(alignment: .bottom) {
+                        if query != nil {
+                            SkillList(commands: matches, selected: selected, isLoading: model.skills.isLoading, pick: pick)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.bottom, 8)
+                        }
+                    }
+                }
+            HStack(spacing: 14) {
+        .zIndex(1)   // the skills list lies over what's above
+                if skills != nil {
+        .onChange(of: text) {
+            selected = 0
+            browsing = false
+            if ChatCommand.query(in: text) == nil { closed = false }
+        }
+        .task(id: query == nil ? nil : skills) {
+            guard query != nil, let skills else { return }
+            await model.skills.refresh(skills.folder, handle: skills.handle)
+        }
+                    Button("Skills", systemImage: "wand.and.stars", action: toggleSkills)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("Skills (type /)")
+                }
+                controls
+            }
+            .padding(.leading, 8)
         }
         .readingColumn()
+                .onKeyPress(.downArrow) { move(1) }
+                .onKeyPress(.upArrow) { move(-1) }
+                .onKeyPress(.tab) {
+                    guard matches.indices.contains(selected) else { return .ignored }
+                    pick(matches[selected])
+                    return .handled
+                }
+                .onKeyPress(.escape) {
+                    guard query != nil else { return .ignored }
+                    closeSkills()
+                    return .handled
+                }
         .padding(.horizontal, 28)
         .padding(.top, 8)
         .padding(.bottom, 16)
@@ -562,12 +623,42 @@ struct Composer<Controls: View>: View {
                 Button("Stop", systemImage: "stop.fill", action: stop)
                     .labelStyle(.iconOnly)
                     .secondaryButton()
+        // Return takes the selected skill first, unless its name is already typed out.
+        if query != nil, matches.indices.contains(selected), text != "/" + matches[selected].name {
+            pick(matches[selected])
+            return
+        }
                     .controlSize(.large)
                     .help("Stop \(recipient) (⌘.)")
                     .keyboardShortcut(".", modifiers: .command)
             }
             Button("Send", systemImage: "arrow.up", action: submit)
                 .symbolEffect(.bounce.up, value: sent)
+
+    private func move(_ by: Int) -> KeyPress.Result {
+        let count = matches.count
+        guard query != nil, count > 0 else { return .ignored }
+        selected = (selected + by + count) % count
+        return .handled
+    }
+
+    private func pick(_ command: ChatCommand) {
+        text = "/\(command.name) " + (browsing ? text : "")
+        focused = true
+    }
+
+    private func toggleSkills() {
+        focused = true
+        if query != nil { return closeSkills() }
+        closed = false
+        selected = 0
+        if text.isEmpty { text = "/" } else { browsing = true }
+    }
+
+    private func closeSkills() {
+        if text == "/" { text = "" } else { closed = !browsing }
+        browsing = false
+    }
                 .labelStyle(.iconOnly)
                 .primaryButton()
                 .controlSize(.large)
