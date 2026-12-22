@@ -16,9 +16,9 @@ enum RouteToken {
         if let data = try? Data(contentsOf: url), let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), s.count >= 32 {
             return s
         }
-        var bytes = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        let token = bytes.map { String(format: "%02x", $0) }.joined()
+        // The system's secure random numbers (arc4random). Unlike SecRandomCopyBytes, this can't fail and leave zeros.
+        var random = SystemRandomNumberGenerator()
+        let token = (0..<32).map { _ in UInt8.random(in: .min ... .max, using: &random) }.map { String(format: "%02x", $0) }.joined()
         try? SecureFile.write(Data(token.utf8), to: url)
         return token
     }

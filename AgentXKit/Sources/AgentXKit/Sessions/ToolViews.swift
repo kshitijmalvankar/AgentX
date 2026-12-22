@@ -368,7 +368,7 @@ struct InputFields: View {
     static func value(_ v: JSONValue) -> String {
         if let s = v.string { return s.hasPrefix("/") ? (s as NSString).abbreviatingWithTildeInPath : s }
         if let b = v.bool { return b ? "Yes" : "No" }
-        if let n = v.number { return n == n.rounded() ? String(Int(n)) : String(n) }
+        if let n = v.number { return n == n.rounded() ? Int(exactly: n).map(String.init) ?? String(n) : String(n) }
         return ""
     }
 }

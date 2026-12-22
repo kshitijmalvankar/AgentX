@@ -50,7 +50,8 @@ public enum JSONValue: Codable, Hashable, Sendable {
 
     public var string: String? { if case .string(let s) = self { return s }; return nil }
     public var number: Double? { if case .number(let n) = self { return n }; return nil }
-    public var int: Int? { number.map { Int($0) } }
+    /// The whole-number part. Nil for one an Int can't hold (Int(1e300) would crash, and Claude writes these numbers).
+    public var int: Int? { number.flatMap { Int(exactly: $0.rounded(.towardZero)) } }
     public var bool: Bool? { if case .bool(let b) = self { return b }; return nil }
     public var array: [JSONValue]? { if case .array(let a) = self { return a }; return nil }
     public var object: [String: JSONValue]? { if case .object(let o) = self { return o }; return nil }

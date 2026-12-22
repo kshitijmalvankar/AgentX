@@ -225,9 +225,9 @@ public final class AgentClient {
         let params = msg["params"] ?? .null
 
         switch (method, msg["id"]) {
-        case (nil, .number(let n)?):
+        case (nil, .number?):
             // Response to one of our requests.
-            guard let cont = pending.removeValue(forKey: Int(n)) else { return }
+            guard let id = msg["id"]?.int, let cont = pending.removeValue(forKey: id) else { return }
             if let error = msg["error"], !error.isNull {
                 cont.resume(throwing: AgentError.remote(error["message"]?.string ?? "Request failed"))
             } else {

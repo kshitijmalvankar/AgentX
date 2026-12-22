@@ -6,12 +6,19 @@ import Foundation
 /// contains it. Errs on the side of refusing.
 enum SecretDetector {
     private static let patterns: [(NSRegularExpression, String)] = [
-        (#"-----BEGIN [A-Z ]*PRIVATE KEY-----"#, "a private key"),
+        (#"-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----"#, "a private key"),
+        (#"\bAGE-SECRET-KEY-1[A-Z0-9]{20,}"#, "a private key"),
         (#"\b(sk|rk|pk)-[A-Za-z0-9_-]{20,}"#, "an API key"),
         (#"\bsk-ant-[A-Za-z0-9_-]{20,}"#, "an Anthropic API key"),
         (#"\b(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}"#, "a GitHub token"),
-        (#"\bAKIA[0-9A-Z]{16}\b"#, "an AWS access key"),
-        (#"\bxox[abprs]-[A-Za-z0-9-]{10,}"#, "a Slack token"),
+        (#"\bglpat-[A-Za-z0-9_-]{20,}"#, "a GitLab token"),
+        (#"\b(sk|rk|whsec)_(live_|test_)?[A-Za-z0-9]{20,}"#, "a Stripe key"),
+        (#"\bnpm_[A-Za-z0-9]{30,}"#, "an npm token"),
+        (#"\bhf_[A-Za-z0-9]{30,}"#, "a Hugging Face token"),
+        (#"\bA(KI|SI)A[0-9A-Z]{16}\b"#, "an AWS access key"),
+        (#"\b(xox[abeprs]|xapp)-[A-Za-z0-9-]{10,}"#, "a Slack token"),
+        (#"\bGOCSPX-[A-Za-z0-9_-]{20,}"#, "a Google sign-in secret"),
+        (#"\bya29\.[A-Za-z0-9_-]{20,}"#, "a Google login"),
         (#"\bAIza[0-9A-Za-z_-]{35}\b"#, "a Google API key"),
         (#"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"#, "a login token"),
         (#"(?i)\b(password|passwd|passcode|pin|secret|api[ _-]?key|token)\s*(is|:|=)\s*\S{4,}"#, "a password or key"),
@@ -28,11 +35,12 @@ enum SecretDetector {
         return nil
     }
 
+    private static let cardNumbers = try! NSRegularExpression(pattern: #"\b(?:\d[ -]?){12,18}\d\b"#)
+
     /// 13–19 digits (spaces or dashes allowed) that pass the Luhn check.
     static func containsCardNumber(_ text: String) -> Bool {
-        let candidates = try! NSRegularExpression(pattern: #"\b(?:\d[ -]?){12,18}\d\b"#)
         let range = NSRange(text.startIndex..., in: text)
-        for match in candidates.matches(in: text, range: range) {
+        for match in cardNumbers.matches(in: text, range: range) {
             guard let r = Range(match.range, in: text) else { continue }
             let digits = text[r].compactMap(\.wholeNumberValue)
             if (13...19).contains(digits.count), luhn(digits) { return true }
