@@ -152,7 +152,10 @@ public final class SessionStore {
     // MARK: Derived
 
     /// Claude Code sessions in your projects (assistant conversations excluded).
-    public var codingSessions: [SessionSummary] { sessions.filter { !$0.isAssistant } }
+    public var codingSessions: [SessionSummary] { sessions.filter { !$0.isAssistant && !$0.isOtherAgentX && $0.archived != true } }
+
+    /// The ones you put away. A new message brings one back.
+    var archivedSessions: [SessionSummary] { sessions.filter { !$0.isAssistant && !$0.isOtherAgentX && $0.archived == true } }
 
     /// Past assistant conversations and ChatGPT chats, newest first.
     public var assistantSessions: [SessionSummary] { sessions.filter(\.isAssistant) }
@@ -239,7 +242,7 @@ public final class SessionStore {
     /// Distinct project folders seen in history, most recent first.
     public var recentProjects: [String] {
         var seen = Set<String>()
-        return codingSessions.compactMap(\.cwd).filter { seen.insert($0).inserted }
+        return (codingSessions + archivedSessions).compactMap(\.cwd).filter { seen.insert($0).inserted }
     }
 
     /// By Claude's session id or ChatGPT's chat id.
@@ -377,6 +380,47 @@ public final class SessionStore {
         guard c.kind == .coding, !c.knowsMode, let id = c.claudeId,
               let found = try? await client.call("sessions.mode", ["sessionId": .string(id)]) else { return nil }
         return .continued(found["permissionMode"]?.string)
+    }
+
+    /// Give a session a title of your own. Claude Code and the Claude app show it too.
+    func rename(_ id: String, to title: String) async {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines), row = summary(id), c = conversations[id] ?? conversation(forSessionId: id)
+        guard !title.isEmpty, let claudeId = c?.claudeId ?? row?.claudePart else { return }
+        let before = (row?.customTitle, c?.title)
+        show(title: title, for: claudeId, in: c)
+        do {
+            try await client.call("sessions.rename", ["sessionId": .string(claudeId), "title": .string(title)])
+        } catch {
+            show(title: before.0, for: claudeId, in: nil)
+            if let c, let old = before.1 { c.title = old }
+            report(error, "Couldn't rename this session", in: c)
+        }
+    }
+
+    private func show(title: String?, for id: String, in c: Conversation?) {
+        if let i = sessions.firstIndex(where: { $0.has(id) }) { sessions[i].customTitle = title }
+        if let c, let title { c.title = title }
+    }
+
+    /// Put a session away, or bring it back. It stays on this Mac either way.
+    func setArchived(_ archived: Bool, _ id: String) async {
+        let c = conversations[id] ?? conversation(forSessionId: id)
+        guard let claudeId = c?.claudeId ?? summary(id)?.claudePart, c?.isWorking != true else { return }
+        if archived, let c, c.isLive { await stop(c) }
+        func mark(_ on: Bool) { if let i = sessions.firstIndex(where: { $0.has(claudeId) }) { sessions[i].archived = on } }
+        mark(archived)
+        if archived, let selectedKey, selectedKey == id || selectedKey == c?.id { self.selectedKey = nil }
+        do {
+            try await client.call("sessions.archive", ["sessionId": .string(claudeId), "archived": .bool(archived)])
+        } catch {
+            mark(!archived)
+            report(error, archived ? "Couldn't archive this session" : "Couldn't bring this session back", in: c)
+        }
+    }
+
+    private func report(_ error: Error, _ what: String, in c: Conversation?) {
+        let text = "\(what): \(error.localizedDescription)"
+        if let c { c.error = text } else { refreshError = text }
     }
 
     /// Show more of what came before Claude summed up the chat.

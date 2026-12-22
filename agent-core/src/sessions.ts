@@ -21,6 +21,9 @@ import {
   listSessions,
   getSessionMessages,
   getSessionInfo,
+  archiveSession,
+  renameSession,
+  unarchiveSession,
   type CanUseTool,
   type EffortLevel,
   type PermissionMode,
@@ -714,6 +717,9 @@ export function registerSessionHandlers(): void {
     return inOrder(claude, chatgpt).slice(p.offset ?? 0);
   });
 
+  // The same title and archive as in Claude Code and the Claude app.
+  handle("sessions.rename", (p: { sessionId: string; title: string; dir?: string }) => renameSession(p.sessionId, p.title, { dir: p.dir }));
+  handle("sessions.archive", (p: { sessionId: string; archived: boolean; dir?: string }) => (p.archived ? archiveSession : unarchiveSession)(p.sessionId, { dir: p.dir }));
   handle("sessions.mode", async (p: { sessionId: string }) => ({ permissionMode: await lastPermissionMode(p.sessionId) }));
 
   // From before Claude summed up the chat.

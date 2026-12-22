@@ -10,6 +10,8 @@ public enum ConversationKind: String, Sendable {
 /// Where assistant conversations run (kept out of the coding Sessions list).
 public enum AssistantWorkspace {
     public static let path: String = AppChannel.current.dataDirectory.appendingPathComponent("Assistant").path
+    /// The other AgentX's (Dev and the installed one share Claude Code's list of sessions).
+    static let otherPath: String = (AppChannel.current.isDev ? AppChannel.stable : .dev).dataDirectory.appendingPathComponent("Assistant").path
 
     static func prepare() {
         try? SecureFile.prepareDirectory(AppChannel.current.dataDirectory)

@@ -129,6 +129,10 @@ struct ConversationView: View {
                         model.pendingTrash = (conversation.sessionId ?? conversation.id, conversation.title)
                     }
                 }
+                if conversation.kind == .coding, let id = conversation.claudeId {
+                    SessionActions(id: id, title: conversation.title, isArchived: store.summary(id)?.archived == true, isWorking: conversation.isWorking)
+                    Divider()
+                }
                 if !isChatGPT {
                     Button("Keep Going Until Done…", systemImage: "checklist") { showTaskSheet = true }
                         .disabled(conversation.isWorking || hasActiveTask || phoneSyncOn)

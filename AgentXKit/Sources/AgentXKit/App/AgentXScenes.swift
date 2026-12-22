@@ -24,6 +24,7 @@ public struct AgentXScenes: Scene {
                 Button("New Session…") { model.showNewSession = true }
                     .keyboardShortcut("n")
             }
+            CommandMenu("Session") { SessionMenu().environment(model) }
             CommandGroup(after: .sidebar) {
                 ForEach(Array(SidebarItem.allCases.enumerated()), id: \.element) { index, item in
                     Button(item.title) { model.sidebar = item }
@@ -44,6 +45,21 @@ public struct AgentXScenes: Scene {
         Settings {
             SettingsView()
                 .environment(model)
+        }
+    }
+}
+
+/// The menu bar's commands for the session that's open.
+private struct SessionMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let c = model.sidebar == .sessions ? model.sessions.selectedConversation : nil
+        if let c, let id = c.claudeId {
+            SessionActions(id: id, title: c.title, isArchived: model.sessions.summary(id)?.archived == true, isWorking: c.isWorking)
+        } else {
+            Button("Rename…") {}.disabled(true)
+            Button("Archive") {}.disabled(true)
         }
     }
 }

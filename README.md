@@ -150,6 +150,8 @@ It's read again each time you open it, so a new skill is there right away. Skill
 
 - **Less asking:** a new session starts in **Auto**, like Claude Code itself. Claude checks each step on its own and stops the risky ones, so you're asked much less. Choose another start in Settings → General → Sessions, or change it under the message field at any time. Models without Auto start in Ask, and so do sessions started by a Shortcut, because their text can come from somewhere else.
 - **Continuing** a session keeps the mode it was last in, here or in another app. If nothing was checked at all there (`bypassPermissions`), it goes on in Ask.
+- **Rename and archive:** right-click a session, or use its ⋯ menu. Archived ones are at the bottom of the list, and a new message brings one back. Titles and archives are Claude Code's own, so other apps see them too.
+- Chats on this Mac are in Chats, not in this list.
 
 ### Files and pictures
 

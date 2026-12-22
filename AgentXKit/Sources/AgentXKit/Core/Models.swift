@@ -112,6 +112,8 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Hashable {
     var chatGPTPart: String? { chatgptId ?? (engine == .chatgpt ? sessionId : nil) }
     /// Shown in Chats, not in Sessions.
     public var isAssistant: Bool { engine == .chatgpt || cwd == AssistantWorkspace.path }
+    /// A chat on this Mac from the other AgentX (Dev or installed): not a session in one of your projects.
+    var isOtherAgentX: Bool { cwd == AssistantWorkspace.otherPath }
 }
 
 /// Live state of a session AgentX is driving.

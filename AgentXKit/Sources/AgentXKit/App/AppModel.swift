@@ -545,6 +545,8 @@ public final class AppModel {
 
     /// A conversation waiting for "Move to Trash?" (set from menus; Chats shows the dialog).
     public var pendingTrash: (key: String, title: String)?
+    /// The session you're giving a new title.
+    var pendingRename: (id: String, title: String)?
 
     /// Move a Mac conversation to the Trash (after you confirmed).
     public func trashConversation(_ key: String, title: String) async {

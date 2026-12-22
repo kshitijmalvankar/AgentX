@@ -35,6 +35,7 @@ struct SessionListView: View {
     @State private var search = ""
     /// Projects you folded or unfolded; others follow `defaultExpanded`.
     @State private var expandedOverride: [String: Bool] = [:]
+    @State private var showArchived = false
 
     private var store: SessionStore { model.sessions }
 
@@ -51,10 +52,10 @@ struct SessionListView: View {
         )
     }
 
-    private var filtered: [SessionSummary] {
+    private func filtered(_ sessions: [SessionSummary]) -> [SessionSummary] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return store.codingSessions }
-        return store.codingSessions.filter {
+        guard !q.isEmpty else { return sessions }
+        return sessions.filter {
             $0.title.lowercased().contains(q) || ($0.cwd ?? "").lowercased().contains(q) || ($0.gitBranch ?? "").lowercased().contains(q)
         }
     }
@@ -63,7 +64,7 @@ struct SessionListView: View {
     private var groups: [(project: String, sessions: [SessionSummary])] {
         var order: [String] = []
         var byProject: [String: [SessionSummary]] = [:]
-        for s in filtered {
+        for s in filtered(store.codingSessions) {
             let key = s.cwd ?? "Unknown"
             if byProject[key] == nil { order.append(key) }
             byProject[key, default: []].append(s)
@@ -89,10 +90,7 @@ struct SessionListView: View {
             }
             ForEach(groups, id: \.project) { group in
                 Section(isExpanded: isExpanded(group)) {
-                    ForEach(group.sessions) { s in
-                        SessionRow(summary: s, live: store.conversation(forSessionId: s.sessionId))
-                            .tag(s.sessionId as String?)
-                    }
+                    ForEach(group.sessions) { row($0) }
                 } header: {
                     HStack(spacing: 6) {
                         Image(systemName: "folder")
@@ -101,6 +99,19 @@ struct SessionListView: View {
                         Text("\(group.sessions.count)").monospacedDigit().foregroundStyle(.tertiary)
                     }
                     .help(group.project.abbreviatingHome)
+                }
+            }
+            let archived = filtered(store.archivedSessions)
+            if !archived.isEmpty {
+                Section(isExpanded: Binding(get: { showArchived || !search.isEmpty }, set: { showArchived = $0 })) {
+                    ForEach(archived) { row($0) }
+                } header: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "archivebox")
+                        Text("Archived")
+                        Spacer()
+                        Text("\(archived.count)").monospacedDigit().foregroundStyle(.tertiary)
+                    }
                 }
             }
         }
@@ -116,6 +127,7 @@ struct SessionListView: View {
                 }
             }
         }
+        .modifier(RenamesSessions())
         .toolbar {
             ToolbarItemGroup {
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
@@ -123,6 +135,52 @@ struct SessionListView: View {
                 Button("New Session", systemImage: "plus") { model.showNewSession = true }
             }
         }
+    }
+}
+
+extension SessionListView {
+    private func row(_ s: SessionSummary) -> some View {
+        let live = store.conversation(forSessionId: s.sessionId)
+        return SessionRow(summary: s, live: live)
+            .tag(s.sessionId as String?)
+            .contextMenu { SessionActions(id: s.sessionId, title: s.title, isArchived: s.archived == true, isWorking: live?.isWorking == true) }
+    }
+}
+
+/// Rename and archive, for a session's row and the ⋯ menu of its chat.
+struct SessionActions: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+    let title: String
+    let isArchived: Bool
+    let isWorking: Bool
+
+    var body: some View {
+        Button("Rename…", systemImage: "pencil") { model.pendingRename = (id, title) }
+        Button(isArchived ? "Unarchive" : "Archive", systemImage: isArchived ? "tray.and.arrow.up" : "archivebox") {
+            Task { await model.sessions.setArchived(!isArchived, id) }
+        }
+        .disabled(isWorking)
+    }
+}
+
+/// Asks for a session's new title.
+struct RenamesSessions: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @State private var title = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Rename Session", isPresented: Binding(get: { model.pendingRename != nil }, set: { if !$0 { model.pendingRename = nil } })) {
+                TextField("Title", text: $title)
+                Button("Rename") {
+                    guard let id = model.pendingRename?.id else { return }
+                    let title = title
+                    Task { await model.sessions.rename(id, to: title) }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .onChange(of: model.pendingRename?.id) { if let pending = model.pendingRename { title = pending.title } }
     }
 }
 
