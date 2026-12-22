@@ -102,6 +102,7 @@ test("the real Codex can't touch anything with AgentX's settings", { skip: codex
 
     assert.ok(first.includes("Today is ") && first.includes('"text":"go"'));
     for (const [what, text] of [["your account name", userInfo().username], ["a folder", home], ["your home folder", homedir()], ["your time zone", Intl.DateTimeFormat().resolvedOptions().timeZone], ["this Mac's name", hostname()]]) {
+      if (text === "UTC") continue;   // a server's: it says nothing about where you are, and Codex uses the word itself
       assert.ok(!first.includes(text), `a chat sends ${what}`);
     }
 

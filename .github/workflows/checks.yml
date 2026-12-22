@@ -39,6 +39,10 @@ jobs:
         id: install
         run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: agent-core
+      # For the test that ChatGPT can't touch anything on a Mac. No account needed.
+      # The same version as yours: change it here when you update Codex.
+      - name: Install Codex
+        run: npm install --global --ignore-scripts --no-audit --no-fund @openai/codex@0.179.0
       # Each check runs even if the one before it failed, so one run shows everything.
       - name: agent-core types
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
