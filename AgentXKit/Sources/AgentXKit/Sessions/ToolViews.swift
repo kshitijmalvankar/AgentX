@@ -89,21 +89,23 @@ struct ToolInputView: View {
     let input: JSONValue
     /// Labelled rows instead of JSON, for tools whose input isn't code (approval cards).
     var plain = false
+    /// All of it, nothing cut (approval cards: you can't approve what you can't see).
+    var whole = false
 
     var body: some View {
         switch name {
         case "Edit":
-            DiffView(old: input["old_string"]?.string ?? "", new: input["new_string"]?.string ?? "")
+            diff(input)
         case "MultiEdit":
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array((input["edits"]?.array ?? []).enumerated()), id: \.offset) { _, edit in
-                    DiffView(old: edit["old_string"]?.string ?? "", new: edit["new_string"]?.string ?? "")
+                    diff(edit)
                 }
             }
         case "Write":
-            OutputBlock(text: input["content"]?.string ?? "", isError: false, maxLines: 40)
+            OutputBlock(text: input["content"]?.string ?? "", isError: false, maxLines: whole ? nil : 40)
         case "Bash":
-            OutputBlock(text: "$ " + (input["command"]?.string ?? ""), isError: false)
+            OutputBlock(text: "$ " + (input["command"]?.string ?? ""), isError: false, maxLines: whole ? nil : 60)
         case "ExitPlanMode":
             PlanDocument(plan: input["plan"]?.string ?? "", path: input["planFilePath"]?.string)
         case "AskUserQuestion":
@@ -116,8 +118,31 @@ struct ToolInputView: View {
                 }
             }
         default:
-            if plain { InputFields(input: input) } else { OutputBlock(text: input.prettyPrinted(), isError: false, maxLines: 30) }
+            if plain { InputFields(input: input) } else { OutputBlock(text: input.prettyPrinted(), isError: false, maxLines: whole ? nil : 30) }
         }
+    }
+
+    @ViewBuilder private func diff(_ edit: JSONValue) -> some View {
+        let old = edit["old_string"]?.string ?? "", new = edit["new_string"]?.string ?? ""
+        if whole {
+            UpTo(height: 320) { ScrollView { DiffView(old: ToolPresentation.visible(old), new: ToolPresentation.visible(new), maxLines: 3_000) } }
+        } else {
+            DiffView(old: old, new: new)
+        }
+    }
+}
+
+/// As tall as what's in it, up to a height (then what's in it scrolls).
+struct UpTo: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
+        return CGSize(width: proposal.width ?? size.width, height: min(size.height, height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -125,25 +150,44 @@ struct ToolInputView: View {
 struct OutputBlock: View {
     let text: String
     let isError: Bool
-    var maxLines = 60
+    /// Nil: all of it, for approving. Lines wrap, so nothing hides off to the side.
+    var maxLines: Int? = 60
 
-    private var shown: String {
+    /// More than this is slow to draw, and says so.
+    static let mostCharacters = 100_000
+
+    static func shown(_ text: String, maxLines: Int?) -> String {
+        guard let maxLines else {
+            let whole = ToolPresentation.visible(String(text.prefix(mostCharacters)))
+            let left = text.count - mostCharacters
+            return left > 0 ? whole + "\n\n… \(left.formatted()) more characters that don't fit here. Don't allow this unless you know what they are." : whole
+        }
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        guard lines.count > maxLines else { return String(text.prefix(12_000)) }
-        return lines.prefix(maxLines).joined(separator: "\n") + "\n… \(lines.count - maxLines) more lines"
+        let shown = lines.prefix(maxLines).joined(separator: "\n"), cut = String(shown.prefix(12_000))
+        if cut.count < shown.count { return cut + "\n… more" }
+        return lines.count > maxLines ? shown + "\n… \(lines.count - maxLines) more lines" : shown
     }
 
     var body: some View {
-        ScrollView(.horizontal) {
-            Text(shown)
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(isError ? .red : .primary)
-                .textSelection(.enabled)
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        let shown = Self.shown(text, maxLines: maxLines), lines = shown.count { $0.isNewline } + 1
+        VStack(alignment: .leading, spacing: 4) {
+            UpTo(height: 260) {
+                ScrollView(maxLines == nil ? .vertical : [.vertical, .horizontal]) {
+                    Text(shown)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(isError ? .red : .primary)
+                        .textSelection(.enabled)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .background(.background.opacity(0.6), in: .rect(cornerRadius: Radius.inset))
+            if maxLines == nil, lines > 15 || shown.count > 1_500 {
+                Text(lines > 15 ? "\(lines) lines. Scroll to see all of it." : "Scroll to see all of it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .frame(maxHeight: 260)
-        .background(.background.opacity(0.6), in: .rect(cornerRadius: Radius.inset))
     }
 }
 
@@ -164,7 +208,8 @@ struct TaintBadge: View {
 struct ApprovalCard: View {
     let approval: ApprovalRequest
     let answer: (ApprovalAnswer) -> Void
-    @State private var showDetails = false
+    /// Nil: shown when the sentence above doesn't say everything.
+    @State private var wantsDetails: Bool?
     @State private var denyReason = ""
     @State private var showDenyReason = false
 
@@ -183,6 +228,10 @@ struct ApprovalCard: View {
         guard request.title == ToolPresentation.displayName(approval.toolName), let given = approval.title else { return request.title }
         let rest = given.hasPrefix("Claude wants to ") ? String(given.dropFirst("Claude wants to ".count)) : given
         return rest.prefix(1).uppercased() + rest.dropFirst()
+    }
+
+    private var showDetails: Bool {
+        wantsDetails ?? ToolPresentation.leavesOut(name: approval.toolName, input: approval.input, cwd: approval.cwd)
     }
 
     /// Code is the point of these, so it shows; for everything else the sentence says it.
@@ -233,7 +282,7 @@ struct ApprovalCard: View {
             }
 
             if showsCode || showDetails {
-                ToolInputView(name: approval.toolName, input: approval.input, plain: !showsCode)
+                ToolInputView(name: approval.toolName, input: approval.input, plain: !showsCode, whole: true)
             }
 
             if showDenyReason {
@@ -247,7 +296,7 @@ struct ApprovalCard: View {
                     .secondaryButton()
                     .keyboardShortcut(approval.defaultToNo ? .defaultAction : .cancelAction)
                 Menu {
-                    if !showsCode { Button(showDetails ? "Hide Details" : "Show Details") { showDetails.toggle() } }
+                    if !showsCode { Button(showDetails ? "Hide Details" : "Show Details") { wantsDetails = !showDetails } }
                     Button("Tell Claude What to Do Instead…") { showDenyReason = true }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -339,22 +388,35 @@ struct InputFields: View {
     let input: JSONValue
 
     var body: some View {
-        if let fields = input.object, !fields.isEmpty, fields.values.allSatisfy({ $0.string != nil || $0.number != nil || $0.bool != nil }) {
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
-                ForEach(fields.keys.sorted(), id: \.self) { key in
-                    GridRow {
-                        Text(Self.label(key)).foregroundStyle(.secondary)
-                        Text(Self.value(fields[key]!)).textSelection(.enabled).lineLimit(4)
+        if let fields = input.object, !fields.isEmpty, fields.values.allSatisfy({ Self.simple($0) != nil }) {
+            UpTo(height: 260) {
+                ScrollView {
+                    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
+                        ForEach(fields.keys.sorted(), id: \.self) { key in
+                            GridRow {
+                                Text(Self.label(key)).foregroundStyle(.secondary)
+                                Text(OutputBlock.shown(Self.simple(fields[key]!) ?? "", maxLines: nil)).textSelection(.enabled)
+                            }
+                        }
                     }
+                    .font(.callout)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .font(.callout)
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .background(.background.opacity(0.35), in: .rect(cornerRadius: Radius.inset))
         } else {
-            OutputBlock(text: input.prettyPrinted(), isError: false, maxLines: 30)
+            OutputBlock(text: input.prettyPrinted(), isError: false, maxLines: nil)
         }
+    }
+
+    /// A value as words, or nil when it has parts of its own. A list of words ("to") is simple.
+    static func simple(_ v: JSONValue) -> String? {
+        if let list = v.array {
+            let words = list.compactMap(\.string)
+            return words.count == list.count ? words.joined(separator: ", ") : nil
+        }
+        return v.object == nil ? value(v) : nil
     }
 
     /// "durationMinutes" → "Duration minutes", "file_path" → "File path".

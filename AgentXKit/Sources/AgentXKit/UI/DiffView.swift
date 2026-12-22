@@ -36,7 +36,8 @@ struct DiffView: View {
                 i += 1; j += 1
             }
         }
-        return Array(rows.prefix(maxLines))
+        guard rows.count > maxLines else { return rows }
+        return rows.prefix(maxLines) + [Row(id: rows.count, kind: .same, text: "… \(rows.count - maxLines) more lines")]
     }
 
     var body: some View {

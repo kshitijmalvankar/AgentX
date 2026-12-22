@@ -36,15 +36,21 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         content.title = request.automationName.map { "\($0) needs your OK" } ?? request.headline
         let project = request.cwd.map { ($0 as NSString).lastPathComponent } ?? "Claude"
         content.subtitle = project
-        let summary = ToolPresentation.summary(name: request.toolName, input: request.input, cwd: request.cwd)
-        content.body = request.policyReason.map { "\(summary)\n\($0)" } ?? summary
-        // A burst of requests: make them open AgentX and look, rather than allow from the banner.
-        // A question is answered in AgentX, so no Allow/Deny buttons on the banner.
-        content.categoryIdentifier = request.recentRiskyActions > 3 || request.isQuestion ? "" : Self.approvalCategory
+        let (body, canAllow) = Self.approvalBody(request)
+        content.body = body
+        content.categoryIdentifier = canAllow ? Self.approvalCategory : ""
         content.sound = .default
         content.userInfo = ["approvalID": request.id]
         let req = UNNotificationRequest(identifier: request.id, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
+    }
+
+    /// What the banner says, and whether it may have Allow and Deny buttons: only when it shows
+    /// what you'd be allowing (for a change to a file, which file). A burst of requests and a question also need you to look.
+    static func approvalBody(_ request: ApprovalRequest) -> (body: String, canAllow: Bool) {
+        let brief = ToolPresentation.brief(name: request.toolName, input: request.input, cwd: request.cwd)
+        let what = request.isQuestion ? "Open AgentX to answer." : brief ?? "Open AgentX to see all of it before you allow it."
+        return (request.policyReason.map { "\(what)\n\($0)" } ?? what, brief != nil && !request.isQuestion && request.recentRiskyActions <= 3)
     }
 
     /// A plain heads-up (e.g. after Stop everything).
@@ -88,7 +94,12 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             case Self.denyAction: store?.answer(approvalID: id, .deny())
             default:
                 NSApp.activate()
-                AppModel.shared.sidebar = .sessions
+                // The chat that's asking, when it's still waiting.
+                if let approval = store?.approvals.first(where: { $0.id == id }), let key = store?.conversationKey(for: approval) {
+                    AppModel.shared.openSession(key)
+                } else {
+                    AppModel.shared.sidebar = .sessions
+                }
             }
         }
     }

@@ -240,6 +240,71 @@ enum ToolPresentation {
             return values.first { $0.count < 120 } ?? ""
         }
     }
+
+    // MARK: Approving
+
+    /// What you'd be allowing, when all of it fits in a banner or the menu bar. Nil when it doesn't
+    /// (a long command, a message, a plan): then you look at it in AgentX. A command is shown itself,
+    /// never Claude's description of it, which a web page can talk Claude into getting wrong.
+    static func brief(name: String, input: JSONValue, cwd: String?) -> String? {
+        func fits(_ text: String) -> String? {
+            text.count <= 200 && !text.contains(where: \.isNewline) && visible(text) == text ? text : nil
+        }
+        switch name {
+        case "Bash": return input["command"]?.string.flatMap(fits)
+        // These name the file, and say so; the change itself shows in AgentX.
+        case "Edit", "MultiEdit", "Write", "NotebookEdit", "Read": return fits(summary(name: name, input: input, cwd: cwd))
+        default:
+            guard let fields = input.object else { return nil }
+            var parts: [String] = []
+            for key in fields.keys.sorted() {
+                guard let value = InputFields.simple(fields[key]!) else { return nil }
+                if !value.isEmpty { parts.append(fields.count == 1 ? value : "\(InputFields.label(key)): \(value)") }
+            }
+            return fits(parts.joined(separator: " · "))
+        }
+    }
+
+    /// Whether the request's sentence leaves out something it would do: a message's words, an address
+    /// that's cut short. Then the card shows the details without being asked.
+    static func leavesOut(name: String, input: JSONValue, cwd: String?) -> Bool {
+        let (title, detail) = request(name: name, input: input, cwd: cwd)
+        if (detail?.count ?? 0) > 120 || title.count > 90 { return true }
+        let said = "\(title) \(detail ?? "")".lowercased()
+        func isSaid(_ value: JSONValue) -> Bool {
+            if let list = value.array { return list.allSatisfy(isSaid) }
+            if value.object != nil { return false }
+            // An amount, a switch: AgentX's own tools have none that matter, a connector's might.
+            if value.number != nil || value.bool != nil {
+                return name.hasPrefix("mcp__agentx__") || !name.hasPrefix("mcp__") || said.contains(InputFields.value(value).lowercased())
+            }
+            guard let text = value.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return true }
+            if said.contains(text.lowercased()) || ToolDates.parse(text) != nil { return true }
+            // "Move “old.pdf” to the Trash, in Desktop" says the path.
+            return (text.hasPrefix("/") || text.hasPrefix("~")) && said.contains((text as NSString).lastPathComponent.lowercased())
+        }
+        return !(input.object ?? [:]).values.allSatisfy(isSaid)
+    }
+
+    /// Text with the characters that show nothing or turn the order of others around written out, so
+    /// what you read is what runs. (Joiners stay: Hindi and emoji need them.)
+    static func visible(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: isHidden) else { return text }
+        var out = ""
+        for scalar in text.unicodeScalars {
+            if isHidden(scalar) { out += "⟨U+\(String(format: "%04X", scalar.value))⟩" } else { out.unicodeScalars.append(scalar) }
+        }
+        return out
+    }
+
+    private static func isHidden(_ s: Unicode.Scalar) -> Bool {
+        switch s.value {
+        case 0x09, 0x0A: false
+        case 0x00...0x1F, 0x7F...0x9F, 0xAD, 0x061C, 0x115F, 0x1160, 0x180E, 0x200B, 0x200E, 0x200F, 0x2028...0x202E,
+             0x2060...0x206F, 0x3164, 0xFEFF, 0xFFA0, 0xE0000...0xE007F: true
+        default: false
+        }
+    }
 }
 
 

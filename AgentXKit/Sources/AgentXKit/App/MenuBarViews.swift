@@ -71,12 +71,15 @@ struct MenuBarContent: View {
             if !approvals.isEmpty {
                 Text("Needs your OK").font(.subheadline.bold())
                 ForEach(approvals) { approval in
+                    let brief = ToolPresentation.brief(name: approval.toolName, input: approval.input, cwd: approval.cwd)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(approval.headline).font(.callout).lineLimit(2)
-                        Text(ToolPresentation.summary(name: approval.toolName, input: approval.input, cwd: approval.cwd))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                        if let brief, !brief.isEmpty {
+                            Text(brief)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         HStack {
                             if approval.isQuestion {
                                 Spacer()
@@ -84,7 +87,12 @@ struct MenuBarContent: View {
                             } else {
                                 Button("Deny") { model.sessions.answer(approval, .deny()) }.secondaryButton()
                                 Spacer()
-                                Button("Allow") { model.sessions.answer(approval, .allow) }.primaryButton()
+                                // Only what you can see here in full can be allowed here.
+                                if brief != nil {
+                                    Button("Allow") { model.sessions.answer(approval, .allow) }.primaryButton()
+                                } else {
+                                    Button("Review…") { answerInApp(approval) }.primaryButton()
+                                }
                             }
                         }
                     }
