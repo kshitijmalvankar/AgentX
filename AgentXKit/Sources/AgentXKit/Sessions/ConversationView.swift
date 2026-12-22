@@ -28,8 +28,8 @@ struct ConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
             OpenElsewhereBanner(owners: store.externalOwners(of: conversation))
+            Divider()
             if let task = model.tasks.latestTask(forConversation: conversation.id, sessionId: conversation.sessionId) {
                 TaskBanner(task: task)
                 Divider()
@@ -65,8 +65,6 @@ struct ConversationView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle(conversation.title)
-        .navigationSubtitle(isChatGPT ? "ChatGPT" : conversation.kind == .assistant ? "On this Mac" : conversation.cwd.abbreviatingHome)
         .sheet(isPresented: $showTaskSheet) { TaskSheet(conversation: conversation) }
     }
 
@@ -173,21 +171,12 @@ struct ConversationView: View {
         .fixedSize()
     }
 
-    @ViewBuilder private func checked(_ on: Bool, _ title: String) -> some View {
-        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
-    }
-
-    /// "AgentX · main · Opus": project, branch (not a detached HEAD), and any non-default settings.
+    /// "AgentX · main": project and branch (not a detached HEAD). The model and mode are under the message field.
     private var subtitle: String {
         if isChatGPT { return "Can search the web and make pictures. Can't see or use your Mac." }
-        if conversation.kind == .assistant {
-            let parts = ["On this Mac · Calendar, files, apps, Mail and more"] + (conversation.model != nil ? [modelLabel] : [])
-            return parts.joined(separator: " · ")
-        }
+        if conversation.kind == .assistant { return "On this Mac · Calendar, files, apps, Mail and more" }
         var parts = [conversation.projectName]
         if let branch = conversation.gitBranch, !branch.isEmpty, branch != "HEAD" { parts.append(branch) }
-        if conversation.model != nil { parts.append(modelLabel) }
-        if conversation.permissionMode != .default { parts.append(conversation.permissionMode.shortLabel) }
         return parts.joined(separator: " · ")
     }
 
@@ -205,11 +194,6 @@ struct ConversationView: View {
             }
             model.openTerminal(for: conversation, remoteControl: true)
         }
-    }
-
-    private var modelLabel: String {
-        guard let m = conversation.model else { return "Default" }
-        return model.models.model(m)?.displayName ?? m
     }
 
     // MARK: Approvals
@@ -320,19 +304,17 @@ private struct OpenElsewhereBanner: View {
 
     var body: some View {
         if !owners.isEmpty {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: "rectangle.on.rectangle").foregroundStyle(.orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Also open in \(names)").fontWeight(.medium)
-                    Text("Messages you send here continue this same session from its newest message, but that app won't show them until the session is reopened there. Use one app at a time: whichever sends last becomes the newest point.")
-                        .foregroundStyle(.secondary)
-                }
+                Text("Also open in \(names). Use one app at a time.")
+                Spacer(minLength: 0)
             }
             .font(.caption)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
             .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(.orange.opacity(0.08))
+            .padding(.bottom, 8)
+            .help("Messages you send here continue this same session from its newest message, but that app won't show them until the session is reopened there. Whichever app sends last becomes the newest point.")
         }
     }
 
@@ -413,7 +395,11 @@ private struct UserBubble: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
-            if !text.isEmpty { bubble }
+            if text == TranscriptBuilder.picture {
+                Label("Picture", systemImage: "photo").font(.callout).foregroundStyle(.secondary)
+            } else if !text.isEmpty {
+                bubble
+            }
             ForEach(notes, id: \.self) { note in
                 Label(note, systemImage: note.hasPrefix("With a picture") ? "photo" : "paperclip")
                     .font(.caption)
@@ -504,19 +490,33 @@ private struct ResultFooter: View {
             Text("Done in \(duration)")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
-    @Environment(AppModel.self) private var model
                 .help(summary.costUSD.map { String(format: "Estimated API-equivalent cost: $%.4f (your plan covers this)", $0) } ?? "")
         }
     }
 
-    /// Where "/" finds skills; nil where there are none (ChatGPT).
-    var skills: SkillSource?
     private var duration: String? {
         guard let ms = summary.durationMs else { return nil }
         let seconds = max(1, Int(ms / 1000))
         return seconds >= 60 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds)s"
     }
 }
+
+// MARK: - Composer
+
+struct Composer<Controls: View>: View {
+    @Environment(AppModel.self) private var model
+    @Binding var text: String
+    let isWorking: Bool
+    /// Whose name the empty field shows.
+    var recipient = "Claude"
+    /// Where "/" finds skills; nil where there are none (ChatGPT).
+    var skills: SkillSource?
+    let send: (String) -> Void
+    let stop: () -> Void
+    /// A row under the field (the model and mode menus for sessions).
+    @ViewBuilder var controls: Controls
+    @FocusState private var focused: Bool
+    @State private var sent = 0
     /// The skill Return picks.
     @State private var selected = 0
     /// You closed the list with Esc: it stays closed for this message.
@@ -535,20 +535,6 @@ private struct ResultFooter: View {
         return model.skills.commands(in: skills.folder).matching(query)
     }
 
-// MARK: - Composer
-
-struct Composer<Controls: View>: View {
-    @Binding var text: String
-    let isWorking: Bool
-    /// Whose name the empty field shows.
-    var recipient = "Claude"
-    let send: (String) -> Void
-    let stop: () -> Void
-    /// A row under the field (the model and mode menus for sessions).
-    @ViewBuilder var controls: Controls
-    @FocusState private var focused: Bool
-    @State private var sent = 0
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             field
@@ -563,17 +549,7 @@ struct Composer<Controls: View>: View {
                     }
                 }
             HStack(spacing: 14) {
-        .zIndex(1)   // the skills list lies over what's above
                 if skills != nil {
-        .onChange(of: text) {
-            selected = 0
-            browsing = false
-            if ChatCommand.query(in: text) == nil { closed = false }
-        }
-        .task(id: query == nil ? nil : skills) {
-            guard query != nil, let skills else { return }
-            await model.skills.refresh(skills.folder, handle: skills.handle)
-        }
                     Button("Skills", systemImage: "wand.and.stars", action: toggleSkills)
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
@@ -584,6 +560,30 @@ struct Composer<Controls: View>: View {
             .padding(.leading, 8)
         }
         .readingColumn()
+        .padding(.horizontal, 28)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
+        .zIndex(1)   // the skills list lies over what's above
+        .onAppear { focused = true }
+        .onChange(of: text) {
+            selected = 0
+            browsing = false
+            if ChatCommand.query(in: text) == nil { closed = false }
+        }
+        .task(id: query == nil ? nil : skills) {
+            guard query != nil, let skills else { return }
+            await model.skills.refresh(skills.folder, handle: skills.handle)
+        }
+    }
+
+    private var field: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(isWorking ? "Send a follow-up…" : "Message \(recipient)", text: $text, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .lineLimit(1...10)
+                .focused($focused)
+                .onSubmit(submit)
                 .onKeyPress(.downArrow) { move(1) }
                 .onKeyPress(.upArrow) { move(-1) }
                 .onKeyPress(.tab) {
@@ -596,20 +596,6 @@ struct Composer<Controls: View>: View {
                     closeSkills()
                     return .handled
                 }
-        .padding(.horizontal, 28)
-        .padding(.top, 8)
-        .padding(.bottom, 16)
-        .onAppear { focused = true }
-    }
-
-    private var field: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(isWorking ? "Send a follow-up…" : "Message \(recipient)", text: $text, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 14))
-                .lineLimit(1...10)
-                .focused($focused)
-                .onSubmit(submit)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .glassEffect(.regular, in: .rect(cornerRadius: Radius.field))
@@ -623,17 +609,31 @@ struct Composer<Controls: View>: View {
                 Button("Stop", systemImage: "stop.fill", action: stop)
                     .labelStyle(.iconOnly)
                     .secondaryButton()
-        // Return takes the selected skill first, unless its name is already typed out.
-        if query != nil, matches.indices.contains(selected), text != "/" + matches[selected].name {
-            pick(matches[selected])
-            return
-        }
                     .controlSize(.large)
                     .help("Stop \(recipient) (⌘.)")
                     .keyboardShortcut(".", modifiers: .command)
             }
             Button("Send", systemImage: "arrow.up", action: submit)
                 .symbolEffect(.bounce.up, value: sent)
+                .labelStyle(.iconOnly)
+                .primaryButton()
+                .controlSize(.large)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private func submit() {
+        // Return takes the selected skill first, unless its name is already typed out.
+        if query != nil, matches.indices.contains(selected), text != "/" + matches[selected].name {
+            pick(matches[selected])
+            return
+        }
+        let value = text
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        text = ""
+        sent += 1
+        send(value)
+    }
 
     private func move(_ by: Int) -> KeyPress.Result {
         let count = matches.count
@@ -659,20 +659,6 @@ struct Composer<Controls: View>: View {
         if text == "/" { text = "" } else { closed = !browsing }
         browsing = false
     }
-                .labelStyle(.iconOnly)
-                .primaryButton()
-                .controlSize(.large)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-    }
-
-    private func submit() {
-        let value = text
-        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        text = ""
-        sent += 1
-        send(value)
-    }
 }
 
 extension Composer where Controls == EmptyView {
@@ -681,68 +667,28 @@ extension Composer where Controls == EmptyView {
     }
 }
 
-/// The model, and for coding sessions the permission mode, under the message field.
-/// Changes apply to the running session right away, or to the next message.
+/// The model, and for coding sessions what Claude may do without asking, under the message field.
 struct SessionControls: View {
     @Environment(AppModel.self) private var model
     let conversation: Conversation
 
-    private var store: SessionStore { model.sessions }
-    private var models: [ModelInfo] { conversation.engine == .chatgpt ? model.chatGPT.models : model.models }
-
     var body: some View {
         HStack(spacing: 14) {
-            Menu {
-                Button { Task { await model.change(conversation, model: nil, effort: conversation.effort) } } label: {
-                    checked(conversation.model == nil, "Default")
-                }
-                ForEach(models) { m in
-                    Button { Task { await model.change(conversation, model: m.value, effort: conversation.effort) } } label: {
-                        checked(conversation.model == m.value, m.displayName)
-                    }
-                }
-            } label: {
-                Label(modelLabel, systemImage: "cpu")
-            }
-            .help("Model for this session")
-
+            ModelMenu(conversation: conversation)
             // Permission modes are for coding sessions; Mac conversations follow AgentX's own rules.
             if conversation.kind == .coding {
                 Menu {
                     ForEach(PermissionModeOption.allCases) { mode in
-                        Button { Task { await store.setPermissionMode(mode, for: conversation) } } label: {
-                            checked(conversation.permissionMode == mode, mode.label)
+                        Toggle(isOn: Binding(get: { conversation.permissionMode == mode },
+                                             set: { _ in Task { await model.sessions.setPermissionMode(mode, for: conversation) } })) {
+                            Text(mode.shortLabel)
+                            Text(mode.explanation)
                         }
                     }
                 } label: {
-                    Label(conversation.permissionMode.shortLabel, systemImage: conversation.permissionMode.symbol)
+                    Text(conversation.permissionMode.shortLabel)
                 }
-                .help("What Claude may do without asking: \(conversation.permissionMode.label)")
-            }
-
-            Menu {
-                Button { Task { await model.change(conversation, model: conversation.model, effort: nil) } } label: {
-                    checked(conversation.effort == nil, "Default")
-                }
-                ForEach(EffortOption.levels(for: currentModel)) { level in
-                    Button { Task { await model.change(conversation, model: conversation.model, effort: level) } } label: {
-                        checked(conversation.effort == level, level.label)
-                    }
-                }
-            } label: {
-                Label(conversation.effort.map { "Effort: \($0.label)" } ?? "Default effort", systemImage: "gauge.with.dots.needle.50percent")
-            }
-            .help("How hard \(conversation.engine.name) thinks. Higher effort uses more of your plan.")
-
-            if conversation.kind == .coding {
-                Toggle(isOn: Binding(get: { conversation.ultracode },
-                                     set: { on in Task { await store.setEffort(conversation.effort, ultracode: on, for: conversation) } })) {
-                    Label("Ultracode", systemImage: "point.3.connected.trianglepath.dotted")
-                }
-                .toggleStyle(.button)
-                .buttonStyle(.borderless)
-                .foregroundStyle(conversation.ultracode ? Color.accentColor : Color.secondary)
-                .help("Ultracode: Claude plans the work and runs it as workflows of agents, at any effort. Uses more of your plan; needs a model that supports it.")
+                .help("What Claude may do without asking: \(conversation.permissionMode.explanation)")
             }
             Spacer()
         }
@@ -751,22 +697,6 @@ struct SessionControls: View {
         .fixedSize(horizontal: false, vertical: true)
         .font(.callout)
         .foregroundStyle(.secondary)
-        .labelStyle(.titleAndIcon)
-    }
-
-    /// The chosen model, or the default entry when none is chosen.
-    private var currentModel: ModelInfo? {
-        let m = conversation.model ?? "default"
-        return models.model(m)
-    }
-
-    private var modelLabel: String {
-        guard let m = conversation.model else { return "Default model" }
-        return models.model(m)?.displayName ?? m
-    }
-
-    @ViewBuilder private func checked(_ on: Bool, _ title: String) -> some View {
-        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
     }
 }
 

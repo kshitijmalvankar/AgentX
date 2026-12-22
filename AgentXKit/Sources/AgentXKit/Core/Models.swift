@@ -151,12 +151,14 @@ public enum PermissionModeOption: String, CaseIterable, Identifiable, Sendable {
         case .auto: "Auto"
         }
     }
-    public var label: String {
+    /// "Auto: checks each step itself, stops risky ones"
+    public var label: String { "\(shortLabel): \(explanation)" }
+    public var explanation: String {
         switch self {
-        case .default: "Ask before edits and commands"
-        case .acceptEdits: "Accept file edits, ask for commands"
-        case .plan: "Plan only (no changes)"
-        case .auto: "Auto (Claude approves safe steps, asks about the rest)"
+        case .default: "asks before edits and commands"
+        case .acceptEdits: "asks before commands only"
+        case .plan: "looks and plans, changes nothing"
+        case .auto: "checks each step itself, stops risky ones"
         }
     }
     public var symbol: String {

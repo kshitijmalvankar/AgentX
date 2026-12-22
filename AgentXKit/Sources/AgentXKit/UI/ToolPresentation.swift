@@ -90,8 +90,25 @@ enum ToolPresentation {
         case "ToolSearch": return ("Looked up tools", "")
         case "AskUserQuestion": return ("Asked you a question", "")
         case "ExitPlanMode": return ("Proposed a plan", "")
-        default: return (displayName(name), summary)
+        default: return (name.hasPrefix("mcp__") ? connectorActivity(name) : name, summary)
         }
+    }
+
+    /// The Claude app's own housekeeping, in plain words.
+    private static let claudeAppActivity: [String: String] = [
+        "ccd_turn__update_plan": "Updated the task list",
+        "ccd_turn__wrap_up": "Summed up",
+        "ccd_session__mark_chapter": "Started a new part",
+    ]
+
+    /// "mcp__claude_ai_Gmail__search_threads" → "Search threads". Which server it was is in the row's help text,
+    /// and a card that asks you for permission always names it.
+    private static func connectorActivity(_ name: String) -> String {
+        let full = String(name.dropFirst(5))
+        if let known = claudeAppActivity[full] { return known }
+        guard let tool = full.range(of: "__").map({ full[$0.upperBound...] }), !tool.isEmpty else { return displayName(name) }
+        let words = tool.replacing(#/[_-]+/#, with: " ").trimmingCharacters(in: .whitespaces)
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 
     private static func agentxDetail(_ tool: String, _ input: JSONValue) -> String {

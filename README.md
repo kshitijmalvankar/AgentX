@@ -146,6 +146,18 @@ Type `/` in a chat or session, or click the wand under the message field, and pi
 
 It's read again each time you open it, so a new skill is there right away. Skills are Claude's: ChatGPT can't run them.
 
+### Models
+
+The menu under the message field has the model, how hard it thinks, and Ultracode for sessions. The newest of each kind come first and older ones are under **Older Models**. "(default)" marks the one Anthropic recommends for your plan, which a new chat gets unless you or your Claude Code settings name another. A chat you continue keeps the model it had.
+
+**New Claude models** come with a new Claude Code engine, not with the Claude Code you may have in your terminal. To update it, set the newest version and build again:
+
+```bash
+npm install --prefix agent-core --save-exact --ignore-scripts @anthropic-ai/claude-agent-sdk@latest
+```
+
+Run the tests, commit, then `scripts/install.sh`.
+
 ### Phone sync for Claude Code sessions
 
 **Continue on phone** runs the session in the Terminal tab with Claude Code's Remote Control (`claude --resume <id> --remote-control`). The session then appears in the Claude app on your phone under **Code**. Messages you send from your phone run on your Mac and show up in AgentX. The first time, answer Remote Control's one-time prompt in that terminal. Remote Control needs a Pro or higher plan, and it doesn't work with API keys.

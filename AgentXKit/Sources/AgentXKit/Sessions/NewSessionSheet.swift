@@ -48,8 +48,13 @@ struct NewSessionSheet: View {
 
             HStack(spacing: 16) {
                 Picker("Model", selection: $modelChoice) {
-                    Text("Default").tag("")
-                    ForEach(model.models) { Text($0.displayName).tag($0.value) }
+                    let choices = ModelChoices(model.models)
+                    if choices.usual == nil { Text("Default").tag("") }
+                    ForEach(choices.newest) { Text(choices.title($0)).tag(choices.value(for: $0) ?? "") }
+                    if !choices.older.isEmpty {
+                        Divider()
+                        ForEach(choices.older) { Text($0.displayName).tag($0.value) }
+                    }
                 }
                 Picker("Permissions", selection: $mode) {
                     ForEach(PermissionModeOption.allCases) { Text($0.label).tag($0) }

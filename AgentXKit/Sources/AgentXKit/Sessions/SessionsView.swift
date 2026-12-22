@@ -26,6 +26,7 @@ struct SessionsView: View {
             }
             .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
         }
+        .navigationTitle("Sessions")
     }
 }
 
