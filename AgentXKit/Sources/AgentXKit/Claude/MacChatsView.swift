@@ -236,7 +236,8 @@ private struct MacChatHome: View {
 
     private func takeHandoff() {
         guard let handoff = model.macHandoff else { return }
-        draft = handoff.text
+        if handoff.files.isEmpty || !handoff.text.isEmpty { draft = handoff.text }
+        if !handoff.files.isEmpty { Task { _ = attachments.add(await Attachment.load(handoff.files), asked: handoff.files.count) } }
         carriedTaint = handoff.taint
         chooser.pick(.claude, byClick: false)   // "Continue on Mac" is for Claude's Mac tools
         model.macHandoff = nil

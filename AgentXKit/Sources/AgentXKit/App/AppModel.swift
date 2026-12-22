@@ -52,8 +52,10 @@ public enum ClaudeMode: String, CaseIterable, Identifiable, Sendable {
 public struct MacHandoff: Identifiable, Equatable, Sendable {
     public let id = UUID()
     public let text: String
-    /// Why the new conversation starts as having read untrusted content.
-    public let taint: String
+    /// Why the new conversation starts as having read untrusted content (nil: it hasn't).
+    public let taint: String?
+    /// Files to attach.
+    public var files: [URL] = []
 }
 
 /// The app's root state, shared by the main window, the menu bar and Settings.
@@ -571,6 +573,14 @@ public final class AppModel {
         claudeMode = .mac
         sessions.selectAssistant(nil)
         macHandoff = MacHandoff(text: text, taint: "text carried over from claude.ai")
+    }
+
+    /// A new chat with these files attached. You say what it's about.
+    func newChat(about files: [URL]) {
+        section = .chats
+        claudeMode = .mac
+        sessions.selectAssistant(nil)
+        macHandoff = MacHandoff(text: "", taint: nil, files: files)
     }
 
     /// A conversation waiting for "Move to Trash?" (set from menus; Chats shows the dialog).

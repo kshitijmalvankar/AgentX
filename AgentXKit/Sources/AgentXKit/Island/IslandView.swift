@@ -120,6 +120,7 @@ private struct ClosedIsland: View {
         case .cover: CoverArt(playing: island.nowPlaying, size: 22, radius: 6)
         case .claude: Image(systemName: "sparkle").font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange.gradient)
         case .meeting: Image(systemName: "calendar").font(.system(size: 13, weight: .semibold)).foregroundStyle(.cyan)
+        case .files: Image(systemName: "tray.full.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
         case .hand: Image(systemName: "hand.raised.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
         }
     }
@@ -134,6 +135,8 @@ private struct ClosedIsland: View {
         case .minutes(let minutes):
             Text(minutes == 0 ? "Now" : "\(minutes)m").font(.system(size: 12, weight: .bold, design: .rounded)).monospacedDigit()
                 .contentTransition(.numericText()).foregroundStyle(.cyan)
+        case .files(let count):
+            Text("\(count)").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.75))
         }
     }
 
@@ -143,6 +146,7 @@ private struct ClosedIsland: View {
         case .working: "Claude is working"
         case .count(let count): count == 1 ? "Claude needs you" : "\(count) things need you"
         case .minutes(let minutes): "\(island.meetings.soon?.title ?? "Your meeting") \(minutes == 0 ? "starts now" : "in \(minutes) minutes")"
+        case .files(let count): count == 1 ? "1 file on the shelf" : "\(count) files on the shelf"
         }
     }
 }
@@ -283,6 +287,7 @@ private struct OpenIsland: View {
                 case .nowPlaying: NowPlayingPage(island: island)
                 case .claude: ClaudePage(island: island)
                 case .calendar: CalendarPage(island: island)
+                case .shelf: ShelfPage(island: island)
                 case .controls: ControlsPage(island: island)
                 }
             }
@@ -303,7 +308,7 @@ private struct OpenIsland: View {
         switch page {
         case .claude: !model.sessions.approvals.isEmpty
         case .calendar: island.meetings.soon != nil
-        case .nowPlaying, .controls: false
+        case .nowPlaying, .shelf, .controls: false
         }
     }
 }

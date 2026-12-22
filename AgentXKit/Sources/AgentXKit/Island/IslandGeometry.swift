@@ -46,6 +46,9 @@ struct IslandGeometry: Equatable, Sendable {
         CGSize(width: notch.width + (isBusy ? Self.wing * 2 : 0), height: notch.height)
     }
 
+    /// Where a file you're dragging makes it open: a bit around the camera, so there's something to aim at.
+    var dropArea: CGRect { frame(of: CGSize(width: notch.width + 120, height: notch.height + 26)).insetBy(dx: 0, dy: -1) }
+
     /// The pages' buttons on each side of the camera: as many as fit on its left, the rest on its right.
     func buttonSides<Page>(_ pages: [Page], width: CGFloat) -> (left: [Page], right: [Page]) {
         let room = (width - notch.width) / 2 - 14 - 8, fit = max(1, Int((room + 2) / 34))

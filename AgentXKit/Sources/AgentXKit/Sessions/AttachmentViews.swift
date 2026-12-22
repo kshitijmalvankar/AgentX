@@ -118,26 +118,32 @@ private final class PasteWatcher {
 }
 
 /// Lies over a view and takes only drags, so a file also lands well on the text field (which would type its path). Clicks go through.
-private struct DropArea: NSViewRepresentable {
+struct DropArea: NSViewRepresentable {
     @Binding var isTarget: Bool
+    var types: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff]
+    /// Whether to take something from this source (nil: another app).
+    var accepts: (Any?) -> Bool = { _ in true }
     let drop: (NSPasteboard) -> Bool
 
     func makeNSView(context: Context) -> Area {
         let view = Area()
-        view.registerForDraggedTypes([.fileURL, .png, .tiff])
+        view.registerForDraggedTypes(types)
         return view
     }
 
     func updateNSView(_ view: Area, context: Context) {
         view.target = { isTarget = $0 }
+        view.accepts = accepts
         view.drop = drop
     }
 
     final class Area: NSView {
         var target: (Bool) -> Void = { _ in }
         var drop: (NSPasteboard) -> Bool = { _ in false }
+        var accepts: (Any?) -> Bool = { _ in true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+            guard accepts(sender.draggingSource) else { return [] }
             target(true)
             return .copy
         }

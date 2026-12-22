@@ -116,4 +116,12 @@ struct MeetingsTests {
         off.hiddenPages = [.calendar]
         #expect(IslandGlance.of(claude: .quiet, waiting: 0, isMusicPlaying: false, minutesToMeeting: 3, settings: off) == nil)
     }
+
+    @Test func filesShowWhenNothingElseDoes() {
+        var settings = IslandSettings()
+        #expect(IslandGlance.of(claude: .quiet, waiting: 0, isMusicPlaying: false, files: 2, settings: settings) == IslandGlance(left: .files, right: .files(2)))
+        #expect(IslandGlance.of(claude: .quiet, waiting: 0, isMusicPlaying: true, files: 2, settings: settings)?.right == .bars)
+        settings.showsFilesWhenClosed = false
+        #expect(IslandGlance.of(claude: .quiet, waiting: 0, isMusicPlaying: false, files: 2, settings: settings) == nil)
+    }
 }

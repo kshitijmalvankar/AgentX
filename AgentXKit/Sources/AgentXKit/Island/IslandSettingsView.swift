@@ -57,6 +57,7 @@ struct IslandSettingsView: View {
                 Section("While it's closed") {
                     Toggle("Show music that's playing", isOn: $island.settings.showsMusicWhenClosed)
                     Toggle("Show Claude working", isOn: $island.settings.showsClaudeWhenClosed)
+                    Toggle("Show how many files are on the shelf", isOn: $island.settings.showsFilesWhenClosed)
                     Picker("Count down to a meeting", selection: $island.settings.meetingLead) {
                         ForEach([5, 10, 15, 30, 60], id: \.self) { Text("From \($0) minutes before").tag($0) }
                         Divider()
@@ -64,6 +65,14 @@ struct IslandSettingsView: View {
                     }
                     Toggle("Grow for a moment when Claude finishes or needs you", isOn: $island.settings.speaksUp)
                     Toggle("Grow for a moment when a meeting is about to start", isOn: $island.settings.announcesMeetings)
+                }
+                Section("Files") {
+                    Picker("After you drag a file out", selection: $island.settings.clearsAfterDragging) {
+                        Text("Take it off the shelf").tag(true)
+                        Text("Keep it there").tag(false)
+                    }
+                    Text("The shelf remembers where files are: they stay in their folder. Dragging one to a folder on the same disk moves it, as in Finder. Hold ⌥ to copy.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Look") {
                     Picker("Style", selection: $island.settings.look) {

@@ -9,15 +9,16 @@ struct IslandSettingsTests {
         let scratch = ScratchDefaults("agentx-island")
         defer { scratch.remove() }
         var settings = IslandSettings()
-        settings.pages = [.controls, .claude, .nowPlaying, .calendar]
+        settings.pages = [.controls, .claude, .nowPlaying, .shelf, .calendar]
         settings.meetingLead = 30
+        settings.clearsAfterDragging = false
         settings.hiddenPages = [.claude]
         settings.hiddenControls = [.keyboard]
         settings.opensOnHover = false
         settings.look = .glass
         settings.save(to: scratch.defaults)
         #expect(IslandSettings.load(from: scratch.defaults) == settings)
-        #expect(settings.shownPages == [.controls, .nowPlaying, .calendar])
+        #expect(settings.shownPages == [.controls, .nowPlaying, .shelf, .calendar])
         #expect(!settings.shows(.keyboard))
         #expect(settings.shows(.apps))
     }
@@ -138,6 +139,7 @@ struct IslandGeometryTests {
             #expect(sides.left + sides.right == IslandPage.allCases)
             #expect(CGFloat(sides.left.count) * 34 <= room && CGFloat(sides.right.count + 2) * 34 <= room)
         }
+        #expect(mac.dropArea.contains(CGPoint(x: 735, y: 956)) && mac.dropArea.width < IslandSettings.Size.small.width)
     }
 
     @Test func aScreenWithoutACameraOnlyAnswersAtItsEdge() {

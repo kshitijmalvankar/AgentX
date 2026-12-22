@@ -4,14 +4,14 @@ import SwiftUI
 
 /// What the closed island shows beside the camera: something on its left, something on its right.
 struct IslandGlance: Equatable {
-    enum Left: Equatable { case cover, claude, hand, meeting }
-    enum Right: Equatable { case bars, working(Double?), count(Int), minutes(Int) }
+    enum Left: Equatable { case cover, claude, hand, meeting, files }
+    enum Right: Equatable { case bars, working(Double?), count(Int), minutes(Int), files(Int) }
     var left: Left
     var right: Right
 
     /// What needs you comes first, then a meeting that's about to start; then Claude at work, next to
-    /// the music if there is some.
-    static func of(claude: BubbleStatus, waiting: Int, isMusicPlaying: Bool, minutesToMeeting: Int? = nil, settings: IslandSettings) -> IslandGlance? {
+    /// the music if there is some. Files on the shelf only show when nothing else does.
+    static func of(claude: BubbleStatus, waiting: Int, isMusicPlaying: Bool, minutesToMeeting: Int? = nil, files: Int = 0, settings: IslandSettings) -> IslandGlance? {
         let music = isMusicPlaying && settings.showsMusicWhenClosed && settings.shownPages.contains(.nowPlaying)
         if settings.showsClaudeWhenClosed, settings.shownPages.contains(.claude) {
             if claude.tone == .needsYou { return IslandGlance(left: .hand, right: .count(max(1, waiting))) }
@@ -20,7 +20,8 @@ struct IslandGlance: Equatable {
         if settings.showsClaudeWhenClosed, settings.shownPages.contains(.claude), claude.tone == .working {
             return IslandGlance(left: music ? .cover : .claude, right: .working(claude.progress))
         }
-        return music ? IslandGlance(left: .cover, right: .bars) : nil
+        if music { return IslandGlance(left: .cover, right: .bars) }
+        return files > 0 && settings.showsFilesWhenClosed && settings.shownPages.contains(.shelf) ? IslandGlance(left: .files, right: .files(files)) : nil
     }
 }
 
@@ -79,6 +80,7 @@ final class Island {
     let nowPlaying = NowPlaying()
     let controls = SystemControls()
     let sound = SoundMixer()
+    let shelf: Shelf
     let meetings = Meetings()
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -89,12 +91,19 @@ final class Island {
     @ObservationIgnored private var noticeEnds: Task<Void, Never>?
     @ObservationIgnored private var isPointerInside = false
 
+    /// A file from somewhere else is being held over it.
+    private(set) var isFileOver = false
+    /// A file from the shelf is on its way out.
+    @ObservationIgnored var isDraggingOut = false
+    @ObservationIgnored private var dragCount = NSPasteboard(name: .drag).changeCount
+
     @ObservationIgnored private weak var model: AppModel?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         settings = IslandSettings.load(from: defaults)
         page = defaults.string(forKey: "islandPage").flatMap(IslandPage.init) ?? .nowPlaying
+        shelf = Shelf(defaults: defaults)
         sound.nowPlaying = { [nowPlaying] in nowPlaying.track?.app }
     }
 
@@ -143,6 +152,7 @@ final class Island {
         if isOn, settings.shownPages.contains(.controls) { sound.start() } else { sound.stop() }
         meetings.lead = settings.meetingLead
         if isOn, settings.shownPages.contains(.calendar) { meetings.start() } else { meetings.stop() }
+        if isOn, settings.shownPages.contains(.shelf) { shelf.load() }
         if !settings.shownPages.contains(page), let first = settings.shownPages.first { page = first }
     }
 
@@ -156,13 +166,17 @@ final class Island {
         place()
         panel.orderFrontRegardless()
         guard monitors.isEmpty else { return }
-        // Where the pointer is, in other apps and in AgentX. Moves only; no keys, no clicks.
-        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
-        if let other = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in MainActor.assumeIsolated { self?.pointerMoved() } }) {
+        // Where the pointer is, in other apps and in AgentX, and whether it holds a file. No keys, and nothing about what you click.
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        if let other = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] event in
+            let kind = event.type
+            MainActor.assumeIsolated { self?.pointer(kind) }
+        }) {
             monitors.append(other)
         }
         if let own = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
-            MainActor.assumeIsolated { self?.pointerMoved() }
+            let kind = event.type
+            MainActor.assumeIsolated { self?.pointer(kind) }
             return event
         }) { monitors.append(own) }
     }
@@ -172,6 +186,7 @@ final class Island {
         monitors = []
         pending?.cancel()
         noticeEnds?.cancel()
+        isFileOver = false
         phase = .closed
         panel?.orderOut(nil)
         panel = nil
@@ -214,10 +229,30 @@ final class Island {
         guard let model else { return nil }
         return IslandGlance.of(claude: model.claudeStatus, waiting: model.waitingForYou,
                                isMusicPlaying: nowPlaying.track?.isPlaying == true,
-                               minutesToMeeting: meetings.soon.map { Meetings.minutes(until: $0, at: meetings.now) }, settings: settings)
+                               minutesToMeeting: meetings.soon.map { Meetings.minutes(until: $0, at: meetings.now) }, files: shelf.items.count, settings: settings)
     }
 
-    private func pointerMoved() {
+    private func pointer(_ kind: NSEvent.EventType) {
+        switch kind {
+        case .leftMouseDown: dragCount = NSPasteboard(name: .drag).changeCount
+        case .leftMouseDragged: noticeFile()
+        default: if isFileOver { isFileOver = false }   // the button is up
+        }
+        pointerMoved()
+    }
+
+    /// You're bringing a file: open for it. What a drag carries is put on its pasteboard after you press
+    /// the button, so an unchanged one means you're only selecting text or moving a window.
+    private func noticeFile() {
+        guard !isFileOver, !isDraggingOut, geometry.dropArea.contains(NSEvent.mouseLocation), settings.shownPages.contains(.shelf) else { return }
+        let board = NSPasteboard(name: .drag)
+        guard board.changeCount != dragCount, Shelf.canTake(board) else { return }
+        pending?.cancel()
+        isFileOver = true
+        open(.shelf)
+    }
+
+    func pointerMoved() {
         guard let panel else { return }
         let pointer = NSEvent.mouseLocation
         // Nearly every move is somewhere else on the screen: nothing to work out then.
@@ -237,8 +272,8 @@ final class Island {
 
     private func closeSoon() {
         after(0.22) {
-            // Not in the middle of dragging a slider.
-            if NSEvent.pressedMouseButtons != 0 { self.closeSoon(); return }
+            // Not in the middle of dragging a slider. A file you carry elsewhere is another matter: it's in the way then.
+            if NSEvent.pressedMouseButtons != 0, !self.isFileOver, !self.isDraggingOut { self.closeSoon(); return }
             if !self.area.contains(NSEvent.mouseLocation) { self.close() }
         }
     }
@@ -265,6 +300,7 @@ final class Island {
         guard phase == .open else { return }
         phase = .closed
         isPointerInside = false
+        isFileOver = false
         panel?.ignoresMouseEvents = true
     }
 
@@ -281,6 +317,47 @@ final class Island {
         if shown.contains(.nowPlaying), nowPlaying.track?.isPlaying == true { return .nowPlaying }
         if shown.contains(.claude), model?.claudeStatus.tone == .working { return .claude }
         return nil
+    }
+
+    // MARK: Files
+
+    /// A drop on the page: it stays until you drag it out.
+    func keep(_ board: NSPasteboard) -> Bool {
+        take(board) { island, files in
+            withAnimation(Motion.arrive) { _ = island.shelf.add(files) }
+        }
+    }
+
+    /// A drop on Ask Claude: a new chat with it, for you to say what it's about.
+    func askClaude(about board: NSPasteboard) -> Bool {
+        take(board) { island, files in island.askClaude(about: files) }
+    }
+
+    func askClaude(about files: [URL]) {
+        guard !files.isEmpty else { return }
+        leave { $0.newChat(about: files) }
+    }
+
+    private func take(_ board: NSPasteboard, _ then: @escaping (Island, [URL]) -> Void) -> Bool {
+        let dropped = Shelf.read(board)
+        isFileOver = false
+        guard !dropped.isEmpty else { return false }
+        Task {
+            let files = await shelf.files(of: dropped)
+            if !files.isEmpty { then(self, files) }
+        }
+        return true
+    }
+
+    func draggedOut(_ items: [Shelf.Item], wasTaken: Bool) {
+        isDraggingOut = false
+        if wasTaken, settings.clearsAfterDragging {
+            withAnimation(Motion.quick) { shelf.remove(Set(items.map(\.id))) }
+        } else if wasTaken {
+            shelf.refresh()   // it may be somewhere else now
+        }
+        pointerMoved()
+        if phase == .open, !isPointerInside { closeSoon() }
     }
 
     // MARK: Meetings
