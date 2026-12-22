@@ -151,6 +151,22 @@ struct PreviewPageTests {
         #expect(page.target?.name(in: project.folder.path) == "next.html")
     }
 
+    @Test("A page stuck in a script that never ends doesn't keep Claude waiting, and another page opens after it")
+    func aStuckPage() async throws {
+        let project = try Project(["index.html": "<title>Stuck</title><button onclick='while (true) {}'>Loop</button>", "fine.html": "<title>Fine</title><p>Hello</p>"])
+        let page = PreviewPage(folder: project.folder.path)
+        try await page.open("index.html")
+        page.patience = .seconds(1)
+        _ = try? await page.act(PreviewScripts.click, ["target": "Loop"])
+        await #expect(throws: ToolError.self) { _ = try await page.run(PreviewScripts.read) }
+        await #expect(throws: ToolError.self) { try await page.picture() }
+        page.patience = .seconds(15)
+        try await page.open("fine.html")
+        #expect(page.title == "Fine")
+        let read = try await page.run(PreviewScripts.read)["text"] as? String
+        #expect(read?.contains("Hello") == true && page.problem == nil)
+    }
+
     @Test func claudeCanSeeIt() async throws {
         let project = try Project(["index.html": Self.shop])
         let page = PreviewPage(folder: project.folder.path)

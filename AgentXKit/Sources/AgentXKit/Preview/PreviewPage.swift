@@ -81,6 +81,7 @@ final class PreviewPage: NSObject {
     func open(_ text: String, patience: Duration = .seconds(10)) async throws {
         let target = try PreviewTarget.parse(text, folder: folder)
         self.target = target
+        endStuckPage()
         let deadline = ContinuousClock.now + patience
         while true {
             forget()
@@ -106,7 +107,7 @@ final class PreviewPage: NSObject {
         let didFail = failure != nil
         forget()
         // After a failure there's no page to load again.
-        if didFail { Task { try? await open(target.url.absoluteString) } } else { webView.reloadFromOrigin() }
+        if didFail || isStuck { Task { try? await open(target.url.absoluteString) } } else { webView.reloadFromOrigin() }
     }
 
     func goBack() { webView.goBack() }
@@ -199,7 +200,11 @@ final class PreviewPage: NSObject {
         guard target != nil else { throw ToolError("Nothing is open in the preview yet. Open a page with preview_open first.") }
         let result: Any?
         do {
-            result = try await webView.callAsyncJavaScript(PreviewScripts.shared + script, arguments: arguments, in: nil, contentWorld: .defaultClient)
+            result = try await answer { done in
+                webView.callAsyncJavaScript(PreviewScripts.shared + script, arguments: arguments, in: nil, in: .defaultClient) { done($0.map { $0 as Any? }) }
+            }
+        } catch let stuck as ToolError {
+            throw stuck
         } catch {
             let reason = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String
             throw ToolError(reason ?? "The page didn't answer.")
@@ -207,6 +212,38 @@ final class PreviewPage: NSObject {
         guard let result = result as? [String: Any] else { throw ToolError("The page didn't answer.") }
         if let problem = result["problem"] as? String { throw ToolError(problem) }
         return result
+    }
+
+    /// How long a page may take to answer. Changed by tests.
+    @ObservationIgnored var patience: Duration = .seconds(15)
+
+    /// WebKit says nothing at all while a page is stuck, in a script that never ends for example,
+    /// and Claude would wait with it. So stop waiting at some point.
+    private func answer<Answer>(_ ask: (@escaping @MainActor (Result<Answer, any Error>) -> Void) -> Void) async throws -> Answer {
+        try await withCheckedThrowingContinuation { done in
+            let first = FirstAnswer(done)
+            ask { [weak self] in
+                self?.isStuck = false
+                first.take($0)
+            }
+            Task { [weak self, patience] in
+                try? await Task.sleep(for: patience)
+                guard first.isAwaited else { return }
+                self?.isStuck = true
+                first.take(.failure(ToolError("The page is stuck and doesn't answer. Something in it may never end. Opening it again ends it.")))
+            }
+        }
+    }
+
+    /// The last question got no answer in time.
+    @ObservationIgnored private var isStuck = false
+
+    /// A stuck page also holds up the next one, since they share a process. WebKit has no public way to end it.
+    private func endStuckPage() {
+        guard isStuck else { return }
+        isStuck = false
+        let end = NSSelectorFromString("_killWebContentProcessAndResetState")
+        if webView.responds(to: end) { webView.perform(end) }
     }
 
     /// Do something on the page as Claude, then give it a moment to react.
@@ -226,10 +263,24 @@ final class PreviewPage: NSObject {
         if !isOnScreen { leave() }   // takes on a new width
         let config = WKSnapshotConfiguration()
         config.snapshotWidth = NSNumber(value: Double(min(webView.bounds.width, 1280)))
-        let image = try await webView.takeSnapshot(configuration: config)
+        let image: NSImage = try await answer { done in
+            webView.takeSnapshot(with: config) { image, error in done(image.map(Result.success) ?? .failure(error ?? ToolError("Couldn't take a picture of the page."))) }
+        }
         guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
               let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { throw ToolError("Couldn't take a picture of the page.") }
         return jpeg
+    }
+}
+
+/// Passes on the first answer, and drops what comes after it.
+@MainActor private final class FirstAnswer<Answer> {
+    private var done: CheckedContinuation<Answer, any Error>?
+    init(_ done: CheckedContinuation<Answer, any Error>) { self.done = done }
+    var isAwaited: Bool { done != nil }
+    func take(_ answer: Result<Answer, any Error>) {
+        nonisolated(unsafe) let answer = answer
+        done?.resume(with: answer)
+        done = nil
     }
 }
 
