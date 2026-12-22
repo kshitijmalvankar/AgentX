@@ -13,16 +13,16 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request replaces the run before it. Every push to main is checked.
+# A newer push replaces the run before it: it has the same changes and more, and Macs are scarce.
 concurrency:
-  group: checks-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: checks-${{ github.ref }}
   cancel-in-progress: true
 
 # GitHub's Mac with macOS 27 and Xcode 27. Actions are pinned to a commit, so a
 # changed tag can't change what runs here.
 jobs:
-  # One job, because GitHub has few of these Macs and each job waits for its own: with two
-  # or three, one often never got a Mac and the run failed for that alone.
+  # Keep this one job. GitHub has few of these Macs and each job waits for its own: with two
+  # or three, one often never got a Mac. When even one isn't free, retry.yml tries again.
   checks:
     name: Tests and release build
     runs-on: xcode-27

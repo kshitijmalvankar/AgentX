@@ -343,7 +343,7 @@ cd agent-core && npm test && npx tsc --noEmit
 node agent-core/scripts/smoke.ts   # read-only check against the real SDK, no quota used
 ```
 
-GitHub runs these on every push to `main` and every pull request, and builds the optimised app without your certificate (`.github/workflows/checks.yml`). It uses no secrets and never installs or publishes anything.
+GitHub runs these on every push to `main` and every pull request, and builds the optimised app without your certificate (`.github/workflows/checks.yml`). It uses no secrets and never installs or publishes anything. GitHub is short of Macs, so a run that doesn't get one starts again by itself, up to 10 attempts (`retry.yml`).
 
 ```bash
 scripts/eval.sh library            # how well the Library answers, with Apple's models (a minute or so)

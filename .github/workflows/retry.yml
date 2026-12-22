@@ -1,0 +1,37 @@
+# GitHub often has no Mac free, and cancels a job that has waited 15 minutes. This starts
+# such a run again by itself, up to 10 attempts. A check that really failed isn't retried.
+# (https://github.com/actions/runner-images/issues/15291: once that's fixed, this can go.)
+name: Retry without a Mac
+
+on:
+  workflow_run:
+    workflows: [Checks]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The number of the run to look at (from its address)
+        required: true
+
+# It may start runs again, and nothing else: it can't read or change the code.
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    name: Start it again if no Mac was free
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 10) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id || inputs.run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "Not a run's number."; exit 1; }
+          # A job that never got a machine has no steps at all.
+          failed=$(gh api "repos/$REPOSITORY/actions/runs/$RUN/jobs" --jq '[.jobs[] | select(.conclusion != "success" and (.steps | length) > 0)] | length')
+          if [ "$failed" != 0 ]; then echo "A check failed, so there's something to look at."; exit 0; fi
+          gh api --silent -X POST "repos/$REPOSITORY/actions/runs/$RUN/rerun-failed-jobs"
+          echo "No Mac was free. Started it again."
