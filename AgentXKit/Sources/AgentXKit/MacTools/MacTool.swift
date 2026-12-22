@@ -70,21 +70,23 @@ public struct MacTool: Sendable, Identifiable {
     public let untrustedSource: String?
     /// Only for conversations someone is watching (never for scheduled or triggered runs).
     public let attendedOnly: Bool
+    /// For coding sessions (the preview). The others are for Mac chats.
+    public let forCoding: Bool
     let run: @Sendable (ToolArguments) async throws -> ToolOutput
 
     public var id: String { name }
     public var qualifiedName: String { "mcp__agentx__\(name)" }
 
     init(_ name: String, area: String, summary: String, risk: ToolRisk, description: String,
-         parameters: [ToolParameter] = [], untrustedSource: String? = nil, attendedOnly: Bool = false,
+         parameters: [ToolParameter] = [], untrustedSource: String? = nil, attendedOnly: Bool = false, forCoding: Bool = false,
          run: @escaping @Sendable (ToolArguments) async throws -> String) {
         self.init(name, area: area, summary: summary, risk: risk, description: description, parameters: parameters,
-                  untrustedSource: untrustedSource, attendedOnly: attendedOnly, output: { ToolOutput(text: try await run($0)) })
+                  untrustedSource: untrustedSource, attendedOnly: attendedOnly, forCoding: forCoding, output: { ToolOutput(text: try await run($0)) })
     }
 
     /// A tool whose result can include an image (screen_look).
     init(_ name: String, area: String, summary: String, risk: ToolRisk, description: String,
-         parameters: [ToolParameter] = [], untrustedSource: String? = nil, attendedOnly: Bool = false,
+         parameters: [ToolParameter] = [], untrustedSource: String? = nil, attendedOnly: Bool = false, forCoding: Bool = false,
          output: @escaping @Sendable (ToolArguments) async throws -> ToolOutput) {
         self.name = name
         self.area = area
@@ -94,6 +96,7 @@ public struct MacTool: Sendable, Identifiable {
         self.parameters = parameters
         self.untrustedSource = untrustedSource
         self.attendedOnly = attendedOnly
+        self.forCoding = forCoding
         self.run = output
     }
 
@@ -102,6 +105,7 @@ public struct MacTool: Sendable, Identifiable {
                                       "parameters": .array(parameters.map(\.json))]
         if let untrustedSource { o["untrusted"] = .string(untrustedSource) }
         if attendedOnly { o["attendedOnly"] = true }
+        if forCoding { o["forCoding"] = true }
         return .object(o)
     }
 }
@@ -129,6 +133,8 @@ public struct ToolArguments: Sendable {
     let values: JSONValue
     /// The conversation that called the tool (for "where this came from").
     var origin: String? = nil
+    /// agent-core's name for that conversation while it runs.
+    var handle: String? = nil
 
     func string(_ name: String) throws -> String {
         guard let s = values[name]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else {

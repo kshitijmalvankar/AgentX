@@ -222,10 +222,14 @@ public final class SessionStore {
         if c.phone != .off { closeOldestOnPhone(); return }
         let timeout = idleProcessTimeout
         idleTimers[c.id] = Task { [weak self, weak c] in
-            try? await Task.sleep(for: timeout)
+            repeat { try? await Task.sleep(for: timeout) } while !Task.isCancelled && c?.preview?.needsItsServer == true
             guard !Task.isCancelled, let self, let c, c.liveState == .idle, c.liveHandle != nil else { return }
             await self.stop(c)
         }
+    }
+
+    func closePreviews() {
+        for c in conversations.values { c.preview = nil }
     }
 
     // MARK: Phone
@@ -329,7 +333,7 @@ public final class SessionStore {
         sessions.first { $0.has(id) }
     }
 
-    private func conversation(forHandle handle: String) -> Conversation? {
+    func conversation(forHandle handle: String) -> Conversation? {
         conversations.values.first { $0.liveHandle == handle }
     }
 

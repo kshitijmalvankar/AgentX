@@ -50,7 +50,7 @@ import { defaultByName, settingsNameAModel } from "./defaultModel.ts";
 import { earlierMessages } from "./earlier.ts";
 import { lastEntries, Prompts, remoteState, setRemoteControl, type Prompt } from "./phone.ts";
 import { datedByLastMessage, lastMessageId, lastPermissionMode } from "./lastActivity.ts";
-import { agentxServer, askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
+import { askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, toolsFor, untrustedToolSources } from "./macTools.ts";
 import { isReadOnlyConnectorTool, POLICY_INSTRUCTIONS, SessionPolicy, untrustedReminder } from "./policy.ts";
 import { handle, log, notify, request } from "./rpc.ts";
 import { TASK_FINISHED_TOOL, taskFinishedTool, taskInstructions, type TaskParams } from "./task.ts";
@@ -210,9 +210,11 @@ class LiveSession {
     const append = [params.appendSystemPrompt, this.policy ? POLICY_INSTRUCTIONS : undefined, task ? taskInstructions(task.goal) : undefined]
       .filter(Boolean).join("\n\n") || undefined;
     const taskTools = task ? [taskFinishedTool(this.handle, () => this.sessionId)] : [];
+    // Mac tools for Mac chats, the preview for coding sessions you're in.
+    const coding = { unattended, coding: true };
     const allowedTools = assistant
       ? [...(params.allowedTools ?? []), ...autoAllowedTools({ unattended }), ...ASSISTANT_READ_TOOLS]
-      : params.allowedTools;
+      : [...(params.allowedTools ?? []), ...autoAllowedTools(coding)];
     this.q = query({
       prompt: this.input,
       options: {
@@ -230,8 +232,9 @@ class LiveSession {
         pathToClaudeCodeExecutable: claude,
         mcpServers: assistant
           ? { ...params.mcpServers, agentx: macToolsServer(this.handle, { unattended, extra: taskTools }) }
-          : task ? { ...params.mcpServers, agentx: agentxServer(taskTools) } : params.mcpServers,
-        allowedTools: task ? [...(allowedTools ?? []), TASK_FINISHED_TOOL] : allowedTools,
+          : task || toolsFor(coding).length > 0
+            ? { ...params.mcpServers, agentx: macToolsServer(this.handle, { ...coding, extra: taskTools }) } : params.mcpServers,
+        allowedTools: task ? [...allowedTools, TASK_FINISHED_TOOL] : allowedTools,
         additionalDirectories: assistant ? [homedir()] : undefined,
         abortController: this.abort,
         stderr: (data) => log(`[claude ${this.handle.slice(0, 8)}]`, data.trimEnd()),

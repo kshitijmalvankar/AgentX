@@ -42,6 +42,12 @@ test("attended-only tools are left out of unattended runs", () => {
   assert.ok(autoAllowedTools().includes("mcp__agentx__context_now"));
   assert.ok(!autoAllowedTools({ unattended: true }).includes("mcp__agentx__context_now"));
   assert.deepEqual(toolsFor({ unattended: true }).map((d) => d.name), ["calendar_events", "notes_create", "mail_send"]);
+  // The preview is only for coding sessions you're in, and those get no Mac tools.
+  const open: ToolDef = { name: "preview_open", description: "Open", risk: "create", parameters: [], forCoding: true, attendedOnly: true };
+  setToolDefinitions([...toolsFor(), open]);
+  assert.deepEqual(autoAllowedTools({ coding: true }), ["mcp__agentx__preview_open"]);
+  assert.deepEqual(toolsFor({ coding: true, unattended: true }), []);
+  assert.ok(!autoAllowedTools().includes("mcp__agentx__preview_open"));
 });
 
 test("untrusted sources and ask-tier names are exposed for the policy", () => {

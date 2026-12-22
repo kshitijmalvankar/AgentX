@@ -27,7 +27,12 @@ export type ToolDef = {
   untrusted?: string;
   /** Only for sessions someone is watching (screen, selection, other apps' UI). */
   attendedOnly?: boolean;
+  /** For coding sessions (the preview). The others are for Mac chats. */
+  forCoding?: boolean;
 };
+
+/** Which session the tools are for. */
+export type ToolAudience = { unattended?: boolean; coding?: boolean };
 
 type ToolResult = {
   content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
@@ -87,28 +92,32 @@ export async function invokeInApp(name: string, args: Record<string, unknown>, s
 }
 
 /** The tools a session gets: unattended runs don't get the attended-only ones. */
-export function toolsFor(opts: { unattended?: boolean } = {}): ToolDef[] {
-  return definitions.filter((d) => !(opts.unattended && d.attendedOnly));
+export function toolsFor(opts: ToolAudience = {}): ToolDef[] {
+  return definitions.filter((d) => (d.forCoding ?? false) === (opts.coding ?? false) && !(opts.unattended && d.attendedOnly));
 }
 
 /** Tools an in-process MCP server can hold (built with the SDK's `tool()`). */
 export type ServerTools = NonNullable<Parameters<typeof createSdkMcpServer>[0]["tools"]>;
 
 /** A fresh MCP server for one assistant session. `extra`: AgentX's own tools defined in agent-core (task_finished). */
-export function macToolsServer(sessionHandle: string, opts: { unattended?: boolean; extra?: ServerTools } = {}): McpSdkServerConfigWithInstance {
+export function macToolsServer(sessionHandle: string, opts: ToolAudience & { extra?: ServerTools } = {}): McpSdkServerConfigWithInstance {
   return agentxServer([
     ...toolsFor(opts).map((d) =>
       tool(d.name, d.description, zodShape(d.parameters) as any, (args: Record<string, unknown>) => invokeInApp(d.name, args, sessionHandle)),
     ),
     ...(opts.extra ?? []),
-  ]);
+  ], opts.coding ? PREVIEW_INSTRUCTIONS : undefined);
 }
 
-/** The "agentx" MCP server with just these tools (a coding session's task_finished). */
-export function agentxServer(tools: ServerTools): McpSdkServerConfigWithInstance {
+/** Without this, Claude opens the user's browser, or only says where the page is. */
+const PREVIEW_INSTRUCTIONS = "The user is working in AgentX, which shows web pages next to this chat. When you've built or changed something that shows in a browser, open it with preview_open instead of their browser, and check it with preview_look or preview_read before you say it works. Keep a dev server running in the background.";
+
+/** The "agentx" MCP server with just these tools. */
+function agentxServer(tools: ServerTools, instructions?: string): McpSdkServerConfigWithInstance {
   return createSdkMcpServer({
     name: "agentx",
     version: "0.1.0",
+    instructions,
     // Load the tools up front instead of behind ToolSearch: saves a round
     // trip on every assistant request, which matters in the launcher.
     alwaysLoad: true,
@@ -117,7 +126,7 @@ export function agentxServer(tools: ServerTools): McpSdkServerConfigWithInstance
 }
 
 /** Tools Claude may use without asking: read and create tiers. "ask" tools go through canUseTool. */
-export function autoAllowedTools(opts: { unattended?: boolean } = {}): string[] {
+export function autoAllowedTools(opts: ToolAudience = {}): string[] {
   return toolsFor(opts).filter((d) => d.risk !== "ask").map((d) => `mcp__agentx__${d.name}`);
 }
 

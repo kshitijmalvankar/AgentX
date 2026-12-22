@@ -6,12 +6,14 @@ struct ConversationView: View {
     @Bindable var conversation: Conversation
 
     enum Tab: String, CaseIterable, Identifiable {
-        case chat = "Chat", plan = "Plan", terminal = "Terminal"
+        case chat = "Chat", plan = "Plan", preview = "Preview", terminal = "Terminal"
         var id: String { rawValue }
     }
 
-    /// The Plan tab shows only once Claude has proposed one.
-    private var tabs: [Tab] { conversation.latestPlan == nil ? [.chat, .terminal] : Tab.allCases }
+    /// The Plan tab shows only once Claude has proposed one, and the preview is for coding.
+    private var tabs: [Tab] {
+        Tab.allCases.filter { ($0 != .plan || conversation.latestPlan != nil) && ($0 != .preview || conversation.kind == .coding) }
+    }
 
     /// ChatGPT chats have no terminal, phone sync or long tasks: those are Claude Code's.
     private var isChatGPT: Bool { conversation.engine == .chatgpt }
@@ -36,8 +38,14 @@ struct ConversationView: View {
                 Divider()
             }
             switch tab {
-            case .chat:
-                TranscriptView(conversation: conversation)
+            // The message box stays under the preview, so you can say what to change while you look at it.
+            case .chat, .preview:
+                if tab == .preview {
+                    PreviewPane(conversation: conversation)
+                } else {
+                    TranscriptView(conversation: conversation)
+                    if let page = conversation.preview, page.isNews { PreviewNote(page: page) { tab = .preview } }
+                }
                 approvals
                 if let terminal, terminal.isRunning {
                     TerminalHostedNote { tab = .terminal }
@@ -70,6 +78,7 @@ struct ConversationView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(Motion.arrive, value: conversation.preview?.isNews)
         .sheet(isPresented: $showTaskSheet) { TaskSheet(conversation: conversation) }
     }
 

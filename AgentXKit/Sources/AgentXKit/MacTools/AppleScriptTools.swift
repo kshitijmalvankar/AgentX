@@ -169,7 +169,7 @@ enum AppleScriptTools {
 
 /// Every Mac tool, and the one place to run them.
 enum MacToolbox {
-    static let tools: [MacTool] = CalendarTools.all + SystemTools.all + AppleScriptTools.all + CodeTools.all + MemoryTools.all + LibraryTools.all + ContextTools.all
+    static let tools: [MacTool] = CalendarTools.all + SystemTools.all + AppleScriptTools.all + CodeTools.all + MemoryTools.all + LibraryTools.all + ContextTools.all + PreviewTools.all
 
     static func tool(named name: String) -> MacTool? { tools.first { $0.name == name } }
 
@@ -177,12 +177,12 @@ enum MacToolbox {
     static var definitions: JSONValue { .array(tools.map(\.definition)) }
 
     /// Run a tool for Claude. Failures come back as readable text with isError set.
-    static func invoke(name: String, arguments: JSONValue, origin: String? = nil) async -> JSONValue {
+    static func invoke(name: String, arguments: JSONValue, origin: String? = nil, handle: String? = nil) async -> JSONValue {
         guard let tool = tool(named: name) else {
             return ["text": .string("AgentX has no tool named \(name)."), "isError": true]
         }
         do {
-            let output = try await tool.run(ToolArguments(values: arguments, origin: origin))
+            let output = try await tool.run(ToolArguments(values: arguments, origin: origin, handle: handle))
             var result: [String: JSONValue] = ["text": .string(output.text), "isError": false]
             if let image = output.image {
                 result["image"] = ["data": .string(image.data.base64EncodedString()), "mimeType": .string(image.mediaType)]

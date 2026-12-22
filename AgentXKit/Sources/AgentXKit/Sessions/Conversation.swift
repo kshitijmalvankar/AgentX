@@ -296,6 +296,16 @@ public final class Conversation: Identifiable {
         noteSharedText()
     }
 
+    /// What the session's Preview tab shows. Only there once you or Claude used it: it's a web page in its own process.
+    var preview: PreviewPage?
+
+    func previewPage() -> PreviewPage {
+        if let preview { return preview }
+        let page = PreviewPage(folder: cwd)
+        preview = page
+        return page
+    }
+
     /// A message you wrote somewhere else, like on your phone.
     func addPrompt(_ text: String, id: String) {
         guard !transcript.items.contains(where: { $0.id == id }) else { return }
@@ -343,6 +353,7 @@ public final class Conversation: Identifiable {
 
     /// Free the transcript (it's reloaded from disk when shown again).
     func unload() {
+        preview = nil
         transcript = TranscriptBuilder()
         earlier = []
         startsWithSummary = nil

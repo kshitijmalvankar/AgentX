@@ -63,6 +63,11 @@ enum ToolPresentation {
         "screen_look": "Looked at your screen",
         "screen_point": "Pointed at",
         "task_finished": "Finished the task",
+        "preview_open": "Opened in the preview",
+        "preview_look": "Looked at the preview",
+        "preview_read": "Read the preview",
+        "preview_click": "Clicked in the preview",
+        "preview_type": "Filled in",
     ]
 
     /// A tool call as a short sentence: what Claude did, and to what.
@@ -132,6 +137,8 @@ enum ToolPresentation {
         case "task_finished":
             let summary = s("summary").map { String($0.split(separator: "\n").first ?? "") } ?? ""
             return s("outcome") == "blocked" ? "Blocked: \(summary)" : summary
+        case "preview_open": return s("address") ?? ""
+        case "preview_look": return input["width"]?.int.flatMap { $0 > 0 ? "\($0) wide" : nil } ?? s("show") ?? ""
         case "system_appearance": return s("mode")?.capitalized ?? ""
         case "system_volume": return input["level"]?.int.map { "\($0)%" } ?? ""
         case "mail_draft", "mail_send": return [s("subject"), recipients.isEmpty ? nil : "to \(recipients)"].compactMap { $0 }.joined(separator: " ")
@@ -166,6 +173,8 @@ enum ToolPresentation {
         "clipboard_read": "Read the clipboard", "clipboard_write": "Copy to the clipboard", "mail_draft": "Draft an email",
         "mail_send": "Send an email", "notes_create": "Create a note", "messages_send": "Send a message", "memory_save": "Remember",
         "memory_forget": "Forget", "ui_type": "Type", "ui_click": "Click", "screen_look": "Look at your screen", "screen_point": "Point at",
+        "preview_open": "Open in the preview", "preview_look": "Look at the preview", "preview_read": "Read the preview",
+        "preview_click": "Click in the preview", "preview_type": "Fill in",
     ]
 
     /// A tool call Claude is asking to make, in plain words: a title ("Open “Report.docx”")

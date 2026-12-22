@@ -181,7 +181,7 @@ public final class AppModel {
             guard let self else { throw AgentError.notRunning("App is shutting down.") }
             if method == "tool.invoke" {
                 let origin = self.sessions.origin(forHandle: params["handle"]?.string ?? "")?.title
-                return await MacToolbox.invoke(name: params["name"]?.string ?? "", arguments: params["args"] ?? [:], origin: origin)
+                return await MacToolbox.invoke(name: params["name"]?.string ?? "", arguments: params["args"] ?? [:], origin: origin, handle: params["handle"]?.string)
             }
             return try await self.sessions.handleRequest(method, params: params, id: id)
         }
@@ -375,6 +375,7 @@ public final class AppModel {
         for c in live { await sessions.interrupt(c) }
         for c in live { await sessions.stop(c) }
         phone.stopAll()
+        sessions.closePreviews()
         activity.record(.killSwitch, "stopped",
                         detail: "Stopped \(live.count) running conversation\(live.count == 1 ? "" : "s") and \(runningTasks) long task\(runningTasks == 1 ? "" : "s"), denied \(pending.count) approval\(pending.count == 1 ? "" : "s") and paused automations (from \(source)).")
         NotificationManager.shared.postNotice(title: "AgentX stopped everything",

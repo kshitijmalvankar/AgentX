@@ -159,6 +159,14 @@ Drop files, folders or pictures on a chat, paste them with ⌘V, or click the pa
 
 In a session, type `@` to find a file or folder of the project by name. Git's own list is used, so files the project ignores stay out.
 
+### Preview
+
+A session has a **Preview** tab for the website you're working on: a site running on this Mac (`localhost:5173`) or an HTML file in the project. It lists the addresses your session's servers printed and the project's own pages, and you can type any other. The message box stays below, so you can look at the page while you say what to change. You can also see it at phone or tablet width, read its console, and open it in your own browser.
+
+Claude uses the same page. It can open it, look at a picture of it, read it with its console, click and fill in fields, so it can check its work before it says it's done. None of that asks first, because the preview shows only this Mac's sites and the project's files. A link to any other site opens in your browser when you click it, and doesn't when Claude does.
+
+The page has its own cookies, gone once it closes. While you're using a site in the preview, its session stays open even when idle, because Claude Code runs the server. The preview is for web pages: it can't show a Mac or iPhone app.
+
 ### Models
 
 The menu under the message field has the model, how hard it thinks, and Ultracode for sessions. The newest of each kind come first and older ones are under **Older Models**. "(default)" marks the one Anthropic recommends for your plan, which a new chat gets unless you or your Claude Code settings name another. A chat you continue keeps the model it had.

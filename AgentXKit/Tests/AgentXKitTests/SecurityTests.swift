@@ -230,9 +230,11 @@ struct SecuritySettingsTests {
         let defs = try #require(MacToolbox.definitions.array)
         let untrusted = Set(defs.filter { $0["untrusted"]?.string != nil }.compactMap { $0["name"]?.string })
         #expect(untrusted == ["mail_recent", "notes_search", "calendar_events", "clipboard_read", "context_now", "screen_look", "screen_point",
-                              "library_search"])
+                              "library_search", "preview_open", "preview_look", "preview_read", "preview_click", "preview_type"])
         let attendedOnly = Set(defs.filter { $0["attendedOnly"]?.bool == true }.compactMap { $0["name"]?.string })
-        #expect(attendedOnly == ["context_now", "screen_look", "screen_point"], "screen tools never reach scheduled or triggered runs")
+        let coding = Set(defs.filter { $0["forCoding"]?.bool == true }.compactMap { $0["name"]?.string })
+        #expect(coding == ["preview_open", "preview_look", "preview_read", "preview_click", "preview_type"], "and Mac chats don't get these")
+        #expect(attendedOnly == coding.union(["context_now", "screen_look", "screen_point"]), "screen tools never reach scheduled or triggered runs")
     }
 
     @Test func devIsTheDefaultChannelOutsideTheApp() {
