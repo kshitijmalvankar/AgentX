@@ -32,22 +32,36 @@ enum ProcessRunner {
             stdout.close(); stderr.close()
             throw error
         }
+        let timedOut = OneShot()
         let watchdog = Task.detached {
             try? await Task.sleep(for: .seconds(timeout))
-            if process.isRunning { process.terminate() }
+            guard !Task.isCancelled else { return }
+            timedOut.fire()
+            await stop(process)
         }
-        await exited.wait()
+        // Stopping the chat or the task that asked stops the program too.
+        await withTaskCancellationHandler { await exited.wait() } onCancel: { Task.detached { await stop(process) } }
         watchdog.cancel()
         // A program it started can keep the pipe open: take what has arrived within 2 seconds.
         async let outData = stdout.finish(within: .seconds(2))
         async let errData = stderr.finish(within: .seconds(2))
         let (o, e) = await (outData, errData)
+        try Task.checkCancellation()
         if process.terminationReason == .uncaughtSignal {
-            throw ToolError("\((executable as NSString).lastPathComponent) took longer than \(Int(timeout)) seconds and was stopped.")
+            let name = (executable as NSString).lastPathComponent
+            throw ToolError(timedOut.hasFired ? "\(name) took longer than \(Int(timeout)) seconds and was stopped." : "\(name) stopped unexpectedly (signal \(process.terminationStatus)).")
         }
         return Output(status: process.terminationStatus,
                       stdout: String(decoding: o, as: UTF8.self),
                       stderr: String(decoding: e, as: UTF8.self))
+    }
+
+    /// Ask a program to quit, and end it if it hasn't after 2 seconds.
+    private static func stop(_ process: Process) async {
+        guard process.isRunning else { return }
+        process.terminate()
+        try? await Task.sleep(for: .seconds(2))
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
     }
 }
 
@@ -56,6 +70,8 @@ final class OneShot: @unchecked Sendable {
     private let lock = NSLock()
     private var fired = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    var hasFired: Bool { lock.withLock { fired } }
 
     func fire() {
         let toResume: [CheckedContinuation<Void, Never>] = lock.withLock {
@@ -98,6 +114,14 @@ final class PipeReader: @unchecked Sendable {
     func close() {
         handle.readabilityHandler = nil
         ended.fire()
+    }
+
+    /// The same as `finish`, for a thread that may wait.
+    func wait(atMost seconds: TimeInterval) -> Data {
+        let end = Date().addingTimeInterval(seconds)
+        while !ended.hasFired, Date() < end { Thread.sleep(forTimeInterval: 0.005) }
+        close()
+        return lock.withLock { data }
     }
 
     /// Everything read once the pipe ends, or after `limit`, whichever is first.

@@ -170,12 +170,14 @@ public enum ToolLocator {
         // The exit callback signals; waitUntilExit() can wait forever off the launching thread.
         let exited = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in exited.signal() }
-        do { try process.run() } catch { return (nil, nil, nil) }
+        // Read while it runs: a shell config that prints a lot would fill the pipe and wait forever.
+        let output = PipeReader(out.fileHandleForReading)
+        do { try process.run() } catch { output.close(); return (nil, nil, nil) }
 
         // Don't let a slow shell config hang startup.
-        if exited.wait(timeout: .now() + 5) == .timedOut { process.terminate(); return (nil, nil, nil) }
+        if exited.wait(timeout: .now() + 5) == .timedOut { process.terminate(); output.close(); return (nil, nil, nil) }
 
-        let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let text = String(decoding: output.wait(atMost: 1), as: UTF8.self)
         guard let marker = text.range(of: "__AGENTX__\n") else { return (nil, nil, nil) }
         let lines = text[marker.upperBound...].split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         func value(_ i: Int) -> String? { lines.indices.contains(i) && !lines[i].isEmpty ? lines[i] : nil }
