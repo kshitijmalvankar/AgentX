@@ -32,6 +32,12 @@ targets:
       - package: AgentXKit
         product: AgentXKit
       - target: AgentXWidgets   # embedded in Contents/PlugIns
+      - target: AgentXNowPlaying   # in Contents/Frameworks; not linked, see NowPlayingHelper/NowPlaying.m
+        link: false
+        embed: true
+        codeSign: true
+        copy:
+          destination: frameworks
     settings:
       base:
         # dev.agentx.AgentX (installed) or dev.agentx.AgentX.dev (AgentX Dev); see Config/.
@@ -64,6 +70,26 @@ targets:
           cp "${AGENTX_EMBED_CORE_FROM}/package.json" "$DEST/package.json"
           ditto --noextattr --noqtn "${AGENTX_EMBED_CORE_FROM}/node_modules" "$DEST/node_modules"
           echo "Embedded agent-core from ${AGENTX_EMBED_CORE_FROM}"
+
+  # Loaded by /usr/bin/perl, which is arm64e, to read what's playing for the island.
+  AgentXNowPlaying:
+    type: library.dynamic
+    platform: macOS
+    sources: [NowPlayingHelper]
+    dependencies:
+      - sdk: Foundation.framework
+    settings:
+      base:
+        PRODUCT_NAME: AgentXNowPlaying
+        EXECUTABLE_PREFIX: lib
+        ARCHS: "$(ARCHS_STANDARD) arm64e"
+        ONLY_ACTIVE_ARCH: NO
+        CLANG_ENABLE_OBJC_ARC: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: $(AGENTX_SIGN_STYLE)
+        CODE_SIGN_IDENTITY: $(AGENTX_SIGN_IDENTITY)
+        DEVELOPMENT_TEAM: $(AGENTX_TEAM)
+        SKIP_INSTALL: YES
 
   AgentXWidgets:
     type: app-extension
