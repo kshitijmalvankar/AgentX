@@ -7,9 +7,10 @@ import { sessionFiles } from "./lastActivity.ts";
 
 type Entry = {
   type: string; subtype?: string; uuid: string; parentUuid?: string | null; logicalParentUuid?: string;
-  isMeta?: boolean; isSidechain?: boolean; isCompactSummary?: boolean; message?: { content?: unknown };
+  isMeta?: boolean; isSidechain?: boolean; isCompactSummary?: boolean; message?: { role?: string; content?: unknown };
+  timestamp?: string; origin?: unknown; shownAs?: string; attachment?: { type?: string; source_uuid?: string; prompt?: unknown; origin?: unknown; isMeta?: boolean };
 };
-export type EarlierMessage = { type: string; subtype?: string; uuid: string; message?: unknown };
+export type EarlierMessage = { type: string; subtype?: string; uuid: string; message?: unknown; timestamp?: string; origin?: unknown };
 
 /** Up to `limit` messages before `before` (the summary), oldest first, without the ones already `shown`. */
 export async function earlierMessages(p: { sessionId: string; before: string; shown: string[]; limit: number }, root?: string): Promise<{ messages: EarlierMessage[]; more: boolean }> {
@@ -21,6 +22,11 @@ export async function earlierMessages(p: { sessionId: string; before: string; sh
     let e: Entry;
     try { e = JSON.parse(line); } catch { continue; }
     if (typeof e.uuid !== "string" || e.isSidechain) continue;
+    // Written while Claude was working, and given to it along with a tool's result.
+    if (e.type === "attachment" && e.attachment?.type === "queued_command") {
+      // getSessionMessages gives it the id it was sent with.
+      Object.assign(e, { type: "user", shownAs: e.attachment.source_uuid, isMeta: e.attachment.isMeta, origin: e.attachment.origin, message: { role: "user", content: e.attachment.prompt } });
+    }
     e.message = light(e.message);
     entries.set(e.uuid, e);
     if (e.type === "user") for (const id of ids(e, "tool_result", "tool_use_id")) results.set(id, e);
@@ -30,7 +36,7 @@ export async function earlierMessages(p: { sessionId: string; before: string; sh
   while (at && !seen.has(at.uuid) && found.length <= p.limit) {
     seen.add(at.uuid);
     const isMessage = (at.type === "user" || at.type === "assistant") && !at.isMeta && !at.isCompactSummary;
-    if (isMessage && !shown.has(at.uuid)) {
+    if (isMessage && !shown.has(at.shownAs ?? at.uuid)) {
       for (const id of ids(at, "tool_result", "tool_use_id")) answered.add(id);
       // Tools that ran side by side: only one of their results is on the main line.
       for (const id of ids(at, "tool_use", "id")) {
@@ -44,7 +50,7 @@ export async function earlierMessages(p: { sessionId: string; before: string; sh
     at = entries.get(at.parentUuid ?? at.logicalParentUuid ?? "");
   }
   const more = found.length > p.limit;
-  return { messages: found.slice(0, p.limit).reverse().map(({ type, subtype, uuid, message }) => ({ type, subtype, uuid, message })), more };
+  return { messages: found.slice(0, p.limit).reverse().map(({ type, subtype, uuid, shownAs, message, timestamp, origin }) => ({ type, subtype, uuid: shownAs ?? uuid, message, timestamp, origin })), more };
 }
 
 function ids(e: Entry, type: string, key: string): string[] {
