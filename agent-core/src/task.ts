@@ -61,5 +61,6 @@ export function taskFinishedTool(handle: string, sessionId: () => string | undef
       outcome: z.enum(["done", "blocked"]).describe("done: the task is complete. blocked: you can't continue without the user."),
     },
     async (args) => finishTask(handle, sessionId(), args),
+    { alwaysLoad: true },
   );
 }

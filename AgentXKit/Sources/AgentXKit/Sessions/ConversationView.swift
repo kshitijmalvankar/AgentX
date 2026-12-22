@@ -32,6 +32,10 @@ struct ConversationView: View {
         VStack(spacing: 0) {
             header
             OpenElsewhereBanner(owners: store.externalOwners(of: conversation))
+            AppControlBanner(apps: model.appControl.apps(in: conversation.id).map(\.name)) {
+                model.appControl.stop(chat: conversation.id)
+                Task { await store.interrupt(conversation) }
+            }
             Divider()
             if let task = model.tasks.latestTask(forConversation: conversation.id, sessionId: conversation.sessionId) {
                 TaskBanner(task: task)
@@ -333,6 +337,27 @@ private struct OpenElsewhereBanner: View {
     private var names: String {
         let unique = Array(Set(owners.map(\.appName))).sorted()
         return ListFormatter.localizedString(byJoining: unique)
+    }
+}
+
+/// Which other apps Claude may use in this chat.
+struct AppControlBanner: View {
+    let apps: [String]
+    let stop: () -> Void
+
+    var body: some View {
+        if !apps.isEmpty {
+            HStack(spacing: 8) {
+                Image(systemName: "cursorarrow.motionlines").foregroundStyle(.tint)
+                Text("Claude can use \(ListFormatter.localizedString(byJoining: apps)) in this chat.").foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("Stop", action: stop).secondaryButton().controlSize(.small)
+            }
+            .font(.caption)
+            .lineLimit(1)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+        }
     }
 }
 

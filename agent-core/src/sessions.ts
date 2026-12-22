@@ -50,7 +50,7 @@ import { defaultByName, settingsNameAModel } from "./defaultModel.ts";
 import { earlierMessages } from "./earlier.ts";
 import { lastEntries, Prompts, remoteState, setRemoteControl, type Prompt } from "./phone.ts";
 import { datedByLastMessage, lastMessageId, lastPermissionMode } from "./lastActivity.ts";
-import { askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, toolsFor, untrustedToolSources } from "./macTools.ts";
+import { askTierTools, autoAllowedTools, checkInApp, checkedTools, macToolsServer, toolDefinitions, toolsFor, untrustedToolSources } from "./macTools.ts";
 import { isReadOnlyConnectorTool, POLICY_INSTRUCTIONS, SessionPolicy, untrustedReminder } from "./policy.ts";
 import { handle, log, notify, request } from "./rpc.ts";
 import { TASK_FINISHED_TOOL, taskFinishedTool, taskInstructions, type TaskParams } from "./task.ts";
@@ -265,7 +265,7 @@ class LiveSession {
         hooks: [async (input) => {
           const i = input as PreToolUseHookInput;
           await this.baseline;   // what a resumed conversation read before counts
-          const d = policy.beforeTool(i.tool_name, i.tool_input);
+          const d = await checkInApp(policy.beforeTool(i.tool_name, i.tool_input), i.tool_name, i.tool_input, this.handle);
           if (d.decision === "allow-default") {
             return d.updatedInput ? { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: d.updatedInput } } : {};
           }
@@ -558,7 +558,7 @@ class LiveSession {
           blockedPath: opts.blockedPath,
           defaultToNo: opts.defaultToNo ?? false,
           canAlwaysAllow: (opts.suggestions?.length ?? 0) > 0 && !opts.suppressAlwaysAllowRule && !policyReason
-            && (this.policy?.mayAlwaysAllow(toolName) ?? true),
+            && (this.policy?.mayAlwaysAllow(toolName) ?? true) && !checkedTools().has(toolName),
           // What "Always Allow" would allow, in words (all edits this session, `npm test` commands…).
           alwaysAllow: describeAlwaysAllow(opts.suggestions),
           // A read-only connector tool the policy asked about: the app can trust it from now on.

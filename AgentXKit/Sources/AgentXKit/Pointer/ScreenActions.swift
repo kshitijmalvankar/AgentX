@@ -35,8 +35,11 @@ enum ScreenActions {
 
     /// Whether a step's own words (a menu command's, not its menu's) are risky.
     static func isRisky(_ item: ShowHow.Item) -> Bool {
-        if item.role == "AXSecureTextField" { return true }
-        let text = " " + NameMatch.fold(item.words).replacingOccurrences(of: "’", with: "'")
+        item.role == "AXSecureTextField" || isRisky(words: item.words)
+    }
+
+    static func isRisky(words: String) -> Bool {
+        let text = " " + NameMatch.fold(words).replacingOccurrences(of: "’", with: "'")
             .replacingOccurrences(of: #"[^a-z0-9' ]+"#, with: " ", options: .regularExpression) + " "
         return riskyWords.contains { text.contains(" \($0) ") }
     }
@@ -70,7 +73,7 @@ enum ScreenActions {
     @MainActor
     static func bringForward(_ app: NSRunningApplication) {
         guard !app.isActive else { return }
-        NSApp.yieldActivation(to: app)
+        NSApplication.shared.yieldActivation(to: app)
         app.activate()
     }
 

@@ -169,7 +169,7 @@ enum AppleScriptTools {
 
 /// Every Mac tool, and the one place to run them.
 enum MacToolbox {
-    static let tools: [MacTool] = CalendarTools.all + SystemTools.all + AppleScriptTools.all + CodeTools.all + MemoryTools.all + LibraryTools.all + ContextTools.all + PreviewTools.all
+    static let tools: [MacTool] = CalendarTools.all + SystemTools.all + AppleScriptTools.all + CodeTools.all + MemoryTools.all + LibraryTools.all + ContextTools.all + AppTools.all + PreviewTools.all
 
     static func tool(named name: String) -> MacTool? { tools.first { $0.name == name } }
 

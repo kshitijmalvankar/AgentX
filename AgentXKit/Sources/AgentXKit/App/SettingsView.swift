@@ -154,7 +154,7 @@ private struct AssistantSettings: View {
             LauncherSettingsSection()
             ScreenContextSection()
             Section {
-                Text("Reading and creating things run on their own and appear as cards in the conversation. Sending, deleting, moving, quitting and running Shortcuts always ask you first. macOS also asks once before AgentX can use Calendar, Reminders, Mail, Notes, Messages or System Events.")
+                Text("Reading and creating things run on their own and appear as cards in the conversation. Sending, deleting, moving, quitting and running Shortcuts always ask you first. Other apps are used only when you've allowed one in that chat. macOS also asks once before AgentX can use Calendar, Reminders, Mail, Notes, Messages or System Events.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -162,7 +162,7 @@ private struct AssistantSettings: View {
                 Section(area) {
                     ForEach(tools) { tool in
                         LabeledContent(tool.summary) {
-                            Label(tool.risk.label, systemImage: tool.risk == .ask ? "hand.raised" : tool.risk == .create ? "plus.circle" : "eye")
+                            Label(tool.tierLabel, systemImage: tool.risk == .ask || tool.name == "app_use" ? "hand.raised" : tool.risk == .create ? "plus.circle" : "eye")
                                 .foregroundStyle(tool.risk == .ask ? .primary : .secondary)
                         }
                         .help(tool.description)

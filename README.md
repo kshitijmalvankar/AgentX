@@ -211,8 +211,22 @@ Conversations **on this Mac** (in Chats) and the **⌥Space launcher** talk to C
 | Mail | Read recent mail, draft or send |
 | Notes | Search and create notes |
 | Messages | Send an iMessage |
+| Other apps | Read an app's window, click, type and choose menu commands, once you allow that app in that chat |
 
 Each tool is defined once in Swift (`AgentXKit/Sources/AgentXKit/MacTools`), with its parameters and a risk tier. AgentX sends the list to agent-core, which exposes it to Claude as an in-process MCP server (`mcp__agentx__*`) and hands each call back to the app. That way, macOS permission prompts name AgentX. Reading and creating run straight away and show up as cards in the chat. Sending, deleting, moving, quitting, running Shortcuts and reading the clipboard always ask first. **Settings › Assistant** lists every tool and its tier. AppleScript tools pass your text as arguments, never as script code.
+
+#### Other apps
+
+For something no other tool covers ("add these three rows in Numbers", "start a timer in Clock"), Claude can ask to use the app itself. You allow **one app at a time, for that chat only**. A line above the message box says which apps Claude can use, with **Stop**. It ends with the chat, with **Stop**, or with Stop Everything.
+
+- **In the background.** Claude reads the window and presses its buttons through Accessibility, so what you're doing stays in front. A few apps only take a real click or key press. Then the app comes forward for a moment, and what you were using comes back.
+- **It asks again when it matters:** before a button or menu command that sends, deletes, pays or signs in, before answering a question the app asks, before Return where it could send what's written, before pasting, and before a button without a name. The card names the button and shows what's written in the field with the cursor.
+- **Browsers are only read**, not clicked or typed in.
+- **Never:** password fields, password managers, System Settings, terminals, code editors, Script Editor, Shortcuts, Finder (Claude has its own file tools), remote desktops, and the Claude and ChatGPT apps.
+- Needs Accessibility, and Screen Recording to see a picture of the window (Settings → Assistant). Only chats you're in have these tools, not automations.
+- AgentX recognises risky words in English. On a Mac set to another language, it asks before every named button.
+
+`scripts/test-other-apps.sh` builds a small test app and uses it the way Claude would.
 
 In the launcher, type a question, or `/code <project> <task>` to start a coding session in a recent project. It opens empty each time; earlier launcher conversations are in **Chats › On this Mac**. The shortcut can be changed in **Settings › General**.
 
@@ -424,7 +438,7 @@ scripts/eval.sh chats              # how well Chats picks who answers and how st
 - [x] M8: Siri, Shortcuts, Spotlight, right-click Services, voice, Control Center
 - [x] M9: proactive triggers (files, calendar, apps, wake and unlock, power and battery, mail, GitHub)
 - [x] M10: long tasks that keep going until they're done, with check-ins, plan-limit waits and resume after quitting
-- [ ] M11: operating other apps through Accessibility
+- [x] M11: using other apps through Accessibility, one you allow at a time
 - [ ] iPhone app: a fresh build, later. The first one was removed in December 2026; commit `9fa7acb` is the last with it
 - [x] M12: Library search by meaning as well as by words, measured with an eval
 - [x] M13: Claude and ChatGPT in one chat: AgentX picks, and you can switch midway

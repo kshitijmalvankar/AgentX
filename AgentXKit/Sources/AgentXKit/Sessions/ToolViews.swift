@@ -345,14 +345,15 @@ private struct RequestIcon: View {
     }
 
     private var image: NSImage? {
-        let path = input["target"]?.string ?? input["path"]?.string ?? input["file_path"]?.string ?? input["from"]?.string
+        let usesApp = toolName.hasPrefix("mcp__agentx__app_")
+        let path = usesApp ? input["app"]?.string : input["target"]?.string ?? input["path"]?.string ?? input["file_path"]?.string ?? input["from"]?.string
         guard let path, !path.isEmpty else { return nil }
         if path.hasPrefix("/") || path.hasPrefix("~") || path.hasPrefix("file://") {
             let full = path.hasPrefix("file://") ? (URL(string: path)?.path ?? path) : (path as NSString).expandingTildeInPath
             return FileManager.default.fileExists(atPath: full) ? NSWorkspace.shared.icon(forFile: full) : nil
         }
         // An app by name ("Safari").
-        guard toolName.hasSuffix("apps_open") || toolName.hasSuffix("apps_quit"), !path.contains(":"),
+        guard usesApp || toolName.hasSuffix("apps_open") || toolName.hasSuffix("apps_quit"), !path.contains(":"),
               let app = AppIndex.shared.matches(path, limit: 1).first, app.1 >= 90 else { return nil }
         return AppIndex.shared.icon(for: app.0.url)
     }
@@ -374,8 +375,9 @@ private struct RequestIcon: View {
         case "memory_save", "memory_forget": return "brain"
         case "system_appearance": return "circle.lefthalf.filled"
         case "system_volume": return "speaker.wave.2"
-        case "ui_type": return "keyboard"
-        case "ui_click", "screen_point": return "cursorarrow.click"
+        case "ui_type", "app_type", "app_key": return "keyboard"
+        case "ui_click", "app_click", "screen_point": return "cursorarrow.click"
+        case "app_use", "app_menu": return "macwindow"
         case "task_finished": return "flag.checkered"
         default: return ToolPresentation.symbol(for: tool)
         }

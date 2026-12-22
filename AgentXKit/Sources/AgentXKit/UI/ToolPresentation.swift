@@ -63,6 +63,13 @@ enum ToolPresentation {
         "screen_look": "Looked at your screen",
         "screen_point": "Pointed at",
         "task_finished": "Finished the task",
+        "app_use": "Started using",
+        "app_read": "Read",
+        "app_look": "Looked at",
+        "app_click": "Clicked",
+        "app_type": "Typed in",
+        "app_key": "Pressed",
+        "app_menu": "Chose",
         "preview_open": "Opened in the preview",
         "preview_look": "Looked at the preview",
         "preview_read": "Read the preview",
@@ -137,6 +144,10 @@ enum ToolPresentation {
         case "task_finished":
             let summary = s("summary").map { String($0.split(separator: "\n").first ?? "") } ?? ""
             return s("outcome") == "blocked" ? "Blocked: \(summary)" : summary
+        case "app_use", "app_read", "app_look": return s("app") ?? ""
+        case "app_click", "app_type": return "\(s("name") ?? "") in \(s("app") ?? "")"
+        case "app_key": return "\(s("key")?.replacingOccurrences(of: "_", with: " ").capitalized ?? "") in \(s("app") ?? "")"
+        case "app_menu": return "\(s("command") ?? "") in \(s("app") ?? "")"
         case "preview_open": return s("address") ?? ""
         case "preview_look": return input["width"]?.int.flatMap { $0 > 0 ? "\($0) wide" : nil } ?? s("show") ?? ""
         case "system_appearance": return s("mode")?.capitalized ?? ""
@@ -207,6 +218,13 @@ enum ToolPresentation {
             case "files_move":
                 let from = s("from").map(file), to = s("to").map { ($0 as NSString).abbreviatingWithTildeInPath }
                 return (from.map { "Move “\($0.name)”" } ?? verb, to.map { "to \($0)" })
+            case "app_use": return ("Use \(s("app") ?? "an app")", nil)
+            case "app_read": return ("Read \(s("app") ?? "an app")’s window", nil)
+            case "app_look": return ("Look at \(s("app") ?? "an app")’s window", nil)
+            case "app_click": return ("Click “\(s("name") ?? "")”", "in \(s("app") ?? "")")
+            case "app_type": return ("Type in “\(s("name") ?? "")”", "in \(s("app") ?? "")")
+            case "app_key": return ("Press \(s("key")?.replacingOccurrences(of: "_", with: " ").capitalized ?? "a key")", "in \(s("app") ?? "")")
+            case "app_menu": return ("Choose \(s("command") ?? "a command")", "in \(s("app") ?? "")")
             case "apps_quit": return ("Quit \(s("name") ?? "an app")", nil)
             case "shortcuts_run": return ("Run the Shortcut “\(s("name") ?? "")”", nil)
             default:

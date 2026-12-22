@@ -72,21 +72,30 @@ public struct MacTool: Sendable, Identifiable {
     public let attendedOnly: Bool
     /// For coding sessions (the preview). The others are for Mac chats.
     public let forCoding: Bool
+    /// AgentX looks at each call just before it runs and can ask you or refuse (AppControl).
+    public let isChecked: Bool
+
+    /// When it asks, for Settings.
+    var tierLabel: String {
+        guard isChecked else { return risk.label }
+        if name == "app_use" { return "Asks once per chat" }
+        return risk == .read ? "In apps you've allowed" : "In apps you've allowed; asks before risky steps"
+    }
     let run: @Sendable (ToolArguments) async throws -> ToolOutput
 
     public var id: String { name }
     public var qualifiedName: String { "mcp__agentx__\(name)" }
 
     init(_ name: String, area: String, summary: String, risk: ToolRisk, description: String,
-         parameters: [ToolParameter] = [], untrustedSource: String? = nil, attendedOnly: Bool = false, forCoding: Bool = false,
+         parameters: [ToolParameter] = [], untrustedSource: String? = nil, attendedOnly: Bool = false, forCoding: Bool = false, isChecked: Bool = false,
          run: @escaping @Sendable (ToolArguments) async throws -> String) {
         self.init(name, area: area, summary: summary, risk: risk, description: description, parameters: parameters,
-                  untrustedSource: untrustedSource, attendedOnly: attendedOnly, forCoding: forCoding, output: { ToolOutput(text: try await run($0)) })
+                  untrustedSource: untrustedSource, attendedOnly: attendedOnly, forCoding: forCoding, isChecked: isChecked, output: { ToolOutput(text: try await run($0)) })
     }
 
     /// A tool whose result can include an image (screen_look).
     init(_ name: String, area: String, summary: String, risk: ToolRisk, description: String,
-         parameters: [ToolParameter] = [], untrustedSource: String? = nil, attendedOnly: Bool = false, forCoding: Bool = false,
+         parameters: [ToolParameter] = [], untrustedSource: String? = nil, attendedOnly: Bool = false, forCoding: Bool = false, isChecked: Bool = false,
          output: @escaping @Sendable (ToolArguments) async throws -> ToolOutput) {
         self.name = name
         self.area = area
@@ -97,6 +106,7 @@ public struct MacTool: Sendable, Identifiable {
         self.untrustedSource = untrustedSource
         self.attendedOnly = attendedOnly
         self.forCoding = forCoding
+        self.isChecked = isChecked
         self.run = output
     }
 
@@ -106,6 +116,7 @@ public struct MacTool: Sendable, Identifiable {
         if let untrustedSource { o["untrusted"] = .string(untrustedSource) }
         if attendedOnly { o["attendedOnly"] = true }
         if forCoding { o["forCoding"] = true }
+        if isChecked { o["checked"] = true }
         return .object(o)
     }
 }

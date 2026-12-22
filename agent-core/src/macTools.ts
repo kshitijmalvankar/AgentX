@@ -5,7 +5,7 @@
 
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { frameUntrusted } from "./policy.ts";
+import { frameUntrusted, type PreDecision } from "./policy.ts";
 import { handle, request } from "./rpc.ts";
 
 export type ToolRisk = "read" | "create" | "ask";
@@ -29,6 +29,8 @@ export type ToolDef = {
   attendedOnly?: boolean;
   /** For coding sessions (the preview). The others are for Mac chats. */
   forCoding?: boolean;
+  /** The app looks at each call just before it runs, and can ask the user or refuse (`tool.check`). */
+  checked?: boolean;
 };
 
 /** Which session the tools are for. */
@@ -103,7 +105,10 @@ export type ServerTools = NonNullable<Parameters<typeof createSdkMcpServer>[0]["
 export function macToolsServer(sessionHandle: string, opts: ToolAudience & { extra?: ServerTools } = {}): McpSdkServerConfigWithInstance {
   return agentxServer([
     ...toolsFor(opts).map((d) =>
-      tool(d.name, d.description, zodShape(d.parameters) as any, (args: Record<string, unknown>) => invokeInApp(d.name, args, sessionHandle)),
+      tool(d.name, d.description, zodShape(d.parameters) as any, (args: Record<string, unknown>) => invokeInApp(d.name, args, sessionHandle),
+        // Up front instead of behind ToolSearch: saves a round trip on every request, which matters in the
+        // launcher. Using other apps is rare, so Claude sees those by name and looks them up when it needs them.
+        { alwaysLoad: !d.checked }),
     ),
     ...(opts.extra ?? []),
   ], opts.coding ? PREVIEW_INSTRUCTIONS : undefined);
@@ -118,9 +123,6 @@ function agentxServer(tools: ServerTools, instructions?: string): McpSdkServerCo
     name: "agentx",
     version: "0.1.0",
     instructions,
-    // Load the tools up front instead of behind ToolSearch: saves a round
-    // trip on every assistant request, which matters in the launcher.
-    alwaysLoad: true,
     tools,
   });
 }
@@ -133,6 +135,28 @@ export function autoAllowedTools(opts: ToolAudience = {}): string[] {
 /** mcp__agentx__ name → what its results are, for tools that return untrusted content. */
 export function untrustedToolSources(): Record<string, string> {
   return Object.fromEntries(definitions.filter((d) => d.untrusted).map((d) => [`mcp__agentx__${d.name}`, d.untrusted!]));
+}
+
+/** mcp__agentx__ names of the tools whose every call the app checks. */
+export function checkedTools(): Set<string> {
+  return new Set(definitions.filter((d) => d.checked).map((d) => `mcp__agentx__${d.name}`));
+}
+
+/**
+ * What the app says about a call that's about to run: only it can see what a click would do. It can ask or
+ * refuse, never allow something the policy already asks about. No answer means no.
+ */
+export async function checkInApp(before: PreDecision, toolName: string, args: unknown, handle: string, ask: typeof request = request): Promise<PreDecision> {
+  if (before.decision === "deny" || !checkedTools().has(toolName)) return before;
+  try {
+    const answer = await ask<{ decision?: string; reason?: string }>(
+      "tool.check", { handle, name: toolName.slice("mcp__agentx__".length), args }, undefined, 20_000);
+    if (answer?.decision === "allow") return before;
+    if (answer?.decision === "ask") return { decision: "ask", reason: answer.reason ?? "AgentX asks before this step." };
+    return { decision: "deny", reason: answer?.reason ?? "AgentX doesn't allow this step." };
+  } catch {
+    return { decision: "deny", reason: "AgentX couldn't check what this step would do, so it didn't happen." };
+  }
 }
 
 /** mcp__agentx__ names of the tools that always ask. */

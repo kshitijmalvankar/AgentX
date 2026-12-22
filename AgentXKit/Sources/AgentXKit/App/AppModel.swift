@@ -69,6 +69,8 @@ public final class AppModel {
     public let terminals = TerminalStore()
     /// Folders you can start sessions in from your phone.
     let phone: PhoneFolders
+    /// Other apps Claude may use, per chat.
+    let appControl = AppControl()
     /// The Mac's vitals (sampled only while something shows them).
     public let system = SystemMonitor()
     /// Your GitHub profile, contributions and repos (through the gh CLI).
@@ -183,6 +185,9 @@ public final class AppModel {
                 let origin = self.sessions.origin(forHandle: params["handle"]?.string ?? "")?.title
                 return await MacToolbox.invoke(name: params["name"]?.string ?? "", arguments: params["args"] ?? [:], origin: origin, handle: params["handle"]?.string)
             }
+            if method == "tool.check" {
+                return await AppTools.check(name: params["name"]?.string ?? "", arguments: params["args"] ?? [:], handle: params["handle"]?.string)
+            }
             return try await self.sessions.handleRequest(method, params: params, id: id)
         }
         sessions.assistantInstructions = AssistantWorkspace.instructions(machine: system.machine)
@@ -230,7 +235,10 @@ public final class AppModel {
         }
         sessions.onMessage = { [weak self] c, message in self?.taskRunner.observe(c, message) }
         sessions.onTaskFinished = { [weak self] c, summary, blocked in self?.taskRunner.taskFinished(c, summary: summary, blocked: blocked) }
-        sessions.onSessionEnded = { [weak self] c, error in self?.taskRunner.sessionEnded(c, error: error) }
+        sessions.onSessionEnded = { [weak self] c, error in
+            self?.taskRunner.sessionEnded(c, error: error)
+            self?.appControl.stop(chat: c.id)
+        }
         sessions.onInterrupted = { [weak self] c in self?.taskRunner.interrupted(c) }
         taskRunner.weeklyUsage = { [weak self] in self?.usage.usage?.weekly?.fraction }
         taskRunner.notify = { title, body in NotificationManager.shared.postNotice(title: title, body: body) }
@@ -376,6 +384,7 @@ public final class AppModel {
         for c in live { await sessions.stop(c) }
         phone.stopAll()
         sessions.closePreviews()
+        appControl.stopAll()
         activity.record(.killSwitch, "stopped",
                         detail: "Stopped \(live.count) running conversation\(live.count == 1 ? "" : "s") and \(runningTasks) long task\(runningTasks == 1 ? "" : "s"), denied \(pending.count) approval\(pending.count == 1 ? "" : "s") and paused automations (from \(source)).")
         NotificationManager.shared.postNotice(title: "AgentX stopped everything",
