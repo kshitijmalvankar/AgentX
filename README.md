@@ -64,6 +64,7 @@ AgentX.app (SwiftUI)  ── JSON lines over stdin/stdout ──  agent-core (No
 | Path | What |
 |---|---|
 | `AgentXKit/Sources/AgentXKit/App` | Scenes (window, menu bar, settings), dashboard, `AppModel` |
+| `AgentXKit/Sources/AgentXKit/Home` | The home screen: where the bubbles are, what they say, and how one opens into its page |
 | `AgentXKit/Sources/AgentXKit/Claude` | Chats section: Mac conversations and claude.ai (web view, chat-only) |
 | `AgentXKit/Sources/AgentXKit/ChatGPT` | Your ChatGPT account, finding and checking Codex, what's shared when you switch in a chat |
 | `AgentXKit/Sources/AgentXKit/Library` | The search index over your files, notes and conversations |
@@ -76,6 +77,22 @@ AgentX.app (SwiftUI)  ── JSON lines over stdin/stdout ──  agent-core (No
 | `Widgets/` | WidgetKit extension (Claude, Mac Vitals, GitHub Activity) |
 | `AgentXKit/Sources/AgentXShared` | The widget snapshot format, shared by the app and the widgets |
 | `project.yml` | XcodeGen spec (the `.xcodeproj` is generated, not committed) |
+
+### Home
+
+AgentX opens on its home screen: six bubbles that float in the window, one per section. Click one and it opens into its page; the **Home** button (⌘0) takes you back. ⌘1 to ⌘6 open **Sessions**, **Chats**, **GitHub**, **System**, **Dashboard** and **Automations** from anywhere.
+
+A bubble shows only its name while all is quiet. When something is going on, it says so, with a ring around it:
+
+| Bubble | Says |
+|---|---|
+| Sessions, Chats | "1 needs you" (an approval or a question), "2 working", or how far a long task is ("3 of 12 done") |
+| GitHub | Pull requests to review, or your checks that are failing |
+| System | Only trouble: running hot, low on memory, a nearly full disk, a low battery, or a CPU that stays busy |
+| Dashboard | A plan limit that's 80% used |
+| Automations | The one that's running |
+
+The bubbles, the rings and the opening are moved by macOS itself (Core Animation), so they stay smooth while a page is being built. They rest while you're working in another app, and with **Reduce Motion** on.
 
 ### Chats: on this Mac, or claude.ai
 

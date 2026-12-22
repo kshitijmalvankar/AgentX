@@ -307,7 +307,7 @@ public final class SessionStore {
         conversation.sessionId.flatMap { externalOwners[$0] } ?? []
     }
 
-    /// How many approvals are waiting in conversations of one kind (sidebar badges).
+    /// How many approvals are waiting in conversations of one kind (the home screen's bubbles).
     public func approvalCount(kind: ConversationKind) -> Int {
         approvals.filter { conversation(forHandle: $0.handle)?.kind == kind }.count
     }

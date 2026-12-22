@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The home screen, work first: what needs you (pull requests, approvals),
+/// The Dashboard page, work first: what needs you (pull requests, approvals),
 /// what's running, recent sessions and repos with work in progress, your
 /// GitHub activity; then your day; then your plan and this Mac.
 struct DashboardView: View {
@@ -72,7 +72,7 @@ struct DashboardView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .tracking(0.6)
-                Text(greeting).font(.system(size: 34, weight: .bold))
+                Text("Dashboard").font(.system(size: 34, weight: .bold))
             }
             Spacer()
             Button("New Chat", systemImage: "bubble.left.and.text.bubble.right") { model.newChat() }
@@ -83,16 +83,6 @@ struct DashboardView: View {
                 .primaryButton()
                 .controlSize(.large)
         }
-    }
-
-    private var greeting: String {
-        let name = model.github.snapshot?.profile.name?.split(separator: " ").first.map(String.init)
-        let hello = switch Calendar.current.component(.hour, from: .now) {
-        case 5..<12: "Good morning"
-        case 12..<17: "Good afternoon"
-        default: "Good evening"
-        }
-        return name.map { "\(hello), \($0)" } ?? hello
     }
 
     @ViewBuilder private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

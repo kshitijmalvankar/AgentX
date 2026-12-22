@@ -26,7 +26,7 @@ struct ChatsView: View {
             ToolbarItem(placement: .principal) {
                 Picker("Where", selection: $model.claudeMode) {
                     ForEach(ClaudeMode.allCases) { mode in
-                        Label(mode.title, systemImage: mode.symbol).tag(mode)
+                        Text(mode.title).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)

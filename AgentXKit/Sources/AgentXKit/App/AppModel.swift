@@ -2,8 +2,9 @@ import AppKit
 import Foundation
 import Observation
 
+/// The bubbles on the home screen, in order (⌘1 to ⌘6). Each opens into its own page.
 public enum AppSection: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case dashboard, chats, sessions, github, system, automations
+    case sessions, chats, github, system, dashboard, automations
 
     public var id: String { rawValue }
 
@@ -99,7 +100,8 @@ public final class AppModel {
     /// Folder to preselect the next time the New Session sheet opens.
     public var pendingNewSessionFolder: String?
 
-    public var section: AppSection? = .dashboard
+    /// The page that's open; nil on the home screen.
+    public var section: AppSection?
     /// Which side of the Chats section is showing (remembered between launches).
     public var claudeMode: ClaudeMode = ClaudeMode(rawValue: UserDefaults.standard.string(forKey: "claudeMode") ?? "") ?? .mac {
         didSet { UserDefaults.standard.set(claudeMode.rawValue, forKey: "claudeMode") }

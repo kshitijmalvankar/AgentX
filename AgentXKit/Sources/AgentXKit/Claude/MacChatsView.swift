@@ -86,7 +86,7 @@ private struct MacChatList: View {
             if !unsaved.isEmpty {
                 Section("Now") {
                     ForEach(unsaved) { c in
-                        row(c.title, by: c.claudeId != nil && c.chatGPTId != nil ? "Claude and ChatGPT" : c.engine == .chatgpt ? "ChatGPT" : nil, detail: c.liveState?.label ?? "")
+                        row(c.title, by: c.claudeId != nil && c.chatGPTId != nil ? "Claude and ChatGPT" : c.engine == .chatgpt ? "ChatGPT" : nil, detail: c.liveState?.label ?? "", live: c)
                             .tag(c.id as String?)
                             .contextMenu { trashButton(c.id, c.title) }
                     }
@@ -94,13 +94,15 @@ private struct MacChatList: View {
             }
             Section("Recent") {
                 ForEach(store.assistantSessions) { s in
-                    row(s.title, by: s.isShared ? "Claude and ChatGPT" : s.engine == .chatgpt ? "ChatGPT" : nil, detail: s.modifiedDate.relative)
+                    let live = store.conversation(forSessionId: s.sessionId)
+                    row(s.title, by: s.isShared ? "Claude and ChatGPT" : s.engine == .chatgpt ? "ChatGPT" : nil, detail: s.modifiedDate.relative, live: live)
                         .tag(s.sessionId as String?)
                         .contextMenu { trashButton(s.sessionId, s.title) }
                 }
             }
         }
         .listStyle(.sidebar)
+        .safeAreaPadding(.top, 10)   // its first header clear of the toolbar
         // The Delete key (and Edit → Delete) on the selected conversation.
         .onDeleteCommand {
             guard let key = store.assistantSelectedKey else { return }
@@ -119,11 +121,15 @@ private struct MacChatList: View {
         Button("Move to Trash…", systemImage: "trash", role: .destructive) { model.pendingTrash = (key, title) }
     }
 
-    private func row(_ title: String, by: String?, detail: String) -> some View {
+    private func row(_ title: String, by: String?, detail: String, live: Conversation?) -> some View {
         let detail = [by, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(title).lineLimit(2)
-            if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+        return HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).lineLimit(2)
+                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 4)
+            LiveMark(conversation: live)
         }
         .padding(.vertical, 2)
     }

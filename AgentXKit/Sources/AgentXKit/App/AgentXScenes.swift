@@ -26,6 +26,8 @@ public struct AgentXScenes: Scene {
             }
             CommandMenu("Session") { SessionMenu().environment(model) }
             CommandGroup(after: .sidebar) {
+                Button("Home") { model.section = nil }
+                    .keyboardShortcut("0")
                 ForEach(Array(AppSection.allCases.enumerated()), id: \.element) { index, item in
                     Button(item.title) { model.section = item }
                         .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
@@ -134,128 +136,85 @@ public final class AgentXAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// The main window: the home screen's bubbles, and the page that opened out of one.
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var stage = PageStage()
+    @State private var bubbles = FloatingViews()
 
     var body: some View {
         @Bindable var model = model
-        content
+        GeometryReader { window in
+            let frames = HomeLayout.frames(in: window.size)
+            ZStack {
+                HomeView(frames: frames, views: bubbles, isShowing: stage.page == nil)
+                    .opacity(stage.isPageVisible ? 0 : 1)
+                    .allowsHitTesting(stage.page == nil && !stage.isMoving)
+                    .accessibilityHidden(stage.page != nil)
+                if let page = stage.page {
+                    PageView(section: page)
+                        .opacity(stage.isPageVisible ? 1 : 0)
+                        .allowsHitTesting(!stage.isMoving)
+                        .toolbarBackgroundVisibility(stage.isPageVisible ? .automatic : .hidden, for: .windowToolbar)
+                }
+                BubbleCurtainView(curtain: stage.curtain)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .onChange(of: model.section) { old, new in
+                if let new { stage.open(bubble(new, frames, window.size), reduceMotion: reduceMotion) }
+                else if let old { stage.close(bubble(old, frames, window.size), reduceMotion: reduceMotion) }
+            }
+        }
+        .overlay(alignment: .top) { EngineBanner() }
+        // Every page fits, so opening one never resizes the window.
+        .frame(minWidth: 800, minHeight: 560)
+        .onAppear {
+            stage.start(with: model.section)
             // The window is back after running in the background: so is the Dock icon.
-            .onAppear { model.restoreDockIcon() }
-    }
-
-    @ViewBuilder private var content: some View {
-        @Bindable var model = model
-        NavigationSplitView {
-            Sidebar()
-                .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
-        } detail: {
-            detail
-                .overlay(alignment: .top) { EngineBanner() }
+            model.restoreDockIcon()
         }
         .sheet(isPresented: $model.showNewSession) { NewSessionSheet().environment(model) }
         .sheet(isPresented: $model.showLogin) { LoginSheet().environment(model) }
     }
 
-    @ViewBuilder private var detail: some View {
-        switch model.section ?? .dashboard {
-        case .dashboard: DashboardView()
-        case .chats: ChatsView()
+    /// A bubble where it has drifted to, with a picture of what's in it.
+    private func bubble(_ section: AppSection, _ frames: [AppSection: CGRect], _ size: CGSize) -> PageStage.Bubble {
+        let drift = bubbles.drift(of: section), frame = (frames[section] ?? .zero).offsetBy(dx: drift.width, dy: drift.height)
+        let picture = ImageRenderer(content: BubbleFace(section: section, status: model.bubbleStatus(of: section), diameter: frame.width)
+            .environment(\.colorScheme, colorScheme))
+        picture.scale = stage.curtain.window?.backingScaleFactor ?? 2
+        return PageStage.Bubble(section: section, frame: frame, content: size, picture: picture.cgImage)
+    }
+}
+
+/// One section's page, with the way back home.
+private struct PageView: View {
+    @Environment(AppModel.self) private var model
+    let section: AppSection
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    Button("Home", systemImage: "house") { model.section = nil }
+                        .help("Home (⌘0)")
+                }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch section {
         case .sessions: SessionsView()
+        case .chats: ChatsView()
         case .github: GitHubView()
         case .system: SystemView()
+        case .dashboard: DashboardView()
         case .automations: AutomationsView()
-        }
-    }
-}
-
-private struct Sidebar: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        @Bindable var model = model
-        List(selection: $model.section) {
-            Section {
-                ForEach(AppSection.allCases) { item in
-                    Label(item.title, systemImage: item.symbol)
-                        .badge(badge(for: item))
-                        .tag(item)
-                }
-            }
-            let phoneSynced = model.terminals.remoteControlled
-            if !phoneSynced.isEmpty {
-                Section("On your phone") {
-                    ForEach(model.phone.folders.filter(model.phone.isRunning), id: \.self) { folder in
-                        SettingsLink { Label((folder as NSString).lastPathComponent, systemImage: "iphone.radiowaves.left.and.right").lineLimit(1) }
-                            .buttonStyle(.plain)
-                            .help("You can start sessions here from your phone")
-                    }
-                }
-            }
-            if !model.sessions.liveConversations.isEmpty {
-                Section("Running") {
-                    ForEach(model.sessions.liveConversations) { c in
-                        Button {
-                            model.openSession(c.sessionId ?? c.id)
-                        } label: {
-                            HStack {
-                                Image(systemName: c.liveState?.symbol ?? "bolt")
-                                    .foregroundStyle(c.liveState == .waiting ? .orange : .blue)
-                                    .symbolEffect(.pulse, isActive: c.isWorking)
-                                Text(c.title).lineLimit(1)
-                                if c.phone == .on {
-                                    Spacer(minLength: 4)
-                                    Image(systemName: "iphone").font(.caption).foregroundStyle(.secondary).accessibilityLabel("On your phone")
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) { EngineStatusFooter().padding(10) }
-    }
-
-    /// Approvals waiting: coding sessions on Sessions, Mac conversations on Chats.
-    private func badge(for item: AppSection) -> Int {
-        switch item {
-        case .sessions: model.sessions.approvalCount(kind: .coding)
-        case .chats: model.sessions.approvalCount(kind: .assistant)
-        default: 0
-        }
-    }
-}
-
-/// Engine status in the sidebar footer.
-private struct EngineStatusFooter: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(label).lineLimit(1)
-            Spacer()
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-    }
-
-    private var label: String {
-        switch model.client.status {
-        case .ready: model.account?.account.planLabel ?? "Engine ready"
-        case .starting: "Starting engine…"
-        case .stopped: "Engine stopped"
-        case .failed: "Engine error"
-        }
-    }
-
-    private var color: Color {
-        switch model.client.status {
-        case .ready: model.account?.account.isSignedIn == false ? .orange : .green
-        case .starting: .yellow
-        case .stopped, .failed: .red
         }
     }
 }

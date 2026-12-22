@@ -81,6 +81,16 @@ struct SessionListView: View {
     var body: some View {
         let selection = Binding<String?>(get: { store.selectedKey }, set: { store.select($0) })
         List(selection: selection) {
+            let phoneFolders = model.phone.folders.filter(model.phone.isRunning)
+            if !phoneFolders.isEmpty {
+                Section("On your phone") {
+                    ForEach(phoneFolders, id: \.self) { folder in
+                        SettingsLink { Label((folder as NSString).lastPathComponent, systemImage: "iphone.radiowaves.left.and.right").lineLimit(1) }
+                            .buttonStyle(.plain)
+                            .help("You can start sessions here from your phone")
+                    }
+                }
+            }
             if !newLive.isEmpty {
                 Section("Running") {
                     ForEach(newLive) { c in
@@ -116,6 +126,7 @@ struct SessionListView: View {
             }
         }
         .listStyle(.sidebar)
+        .safeAreaPadding(.top, 10)   // its first header clear of the toolbar
         .searchable(text: $search, placement: .sidebar, prompt: "Search sessions")
         .overlay {
             if store.codingSessions.isEmpty {
@@ -184,6 +195,28 @@ struct RenamesSessions: ViewModifier {
     }
 }
 
+/// On the right of a session's or chat's row while it's running: how it's going, and
+/// whether it's on your phone too.
+struct LiveMark: View {
+    let conversation: Conversation?
+
+    var body: some View {
+        if let conversation, let state = conversation.liveState {
+            HStack(spacing: 5) {
+                if conversation.phone == .on {
+                    Image(systemName: "iphone").foregroundStyle(.secondary).accessibilityLabel("On your phone")
+                }
+                Image(systemName: state.symbol)
+                    .foregroundStyle(state == .waiting ? .orange : .blue)
+                    .symbolEffect(.pulse, isActive: state == .running || state == .waiting)
+                    .help(state.label)
+            }
+            .font(.caption)
+            .padding(.top, 2)
+        }
+    }
+}
+
 private struct SessionRow: View {
     let summary: SessionSummary
     let live: Conversation?
@@ -200,14 +233,7 @@ private struct SessionRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
-            if let state = live?.liveState {
-                Image(systemName: state.symbol)
-                    .font(.caption)
-                    .foregroundStyle(state == .waiting ? .orange : .blue)
-                    .symbolEffect(.pulse, isActive: state == .running || state == .waiting)
-                    .help(state.label)
-                    .padding(.top, 2)
-            }
+            LiveMark(conversation: live)
         }
         .padding(.vertical, 3)
     }
