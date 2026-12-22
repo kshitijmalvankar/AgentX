@@ -76,6 +76,12 @@ public final class Conversation: Identifiable {
     var context: ContextUsage?
     /// Messages from before Claude summed up the chat, once you've asked for them.
     private(set) var earlier: [TranscriptItem] = []
+    private var earlierTasks: [SideTask] = []
+    /// What Claude left running beside this chat, oldest first.
+    var backgroundTasks: [SideTask] {
+        let later = transcript.tasks, known = Set(later.map(\.id))
+        return earlierTasks.filter { !known.contains($0.id) } + later
+    }
     /// The summary the loaded part starts with, while there may be more before it.
     private(set) var startsWithSummary: String?
     /// The loaded messages' ids (what the earlier part leaves out).
@@ -320,7 +326,7 @@ public final class Conversation: Identifiable {
         let summary = chatGPTId == nil ? messages.first.flatMap { TranscriptBuilder.isSummary($0) ? $0["uuid"]?.string : nil } : nil
         // The same part read again keeps what you opened.
         if summary == nil || summary != loadedIDs.first {
-            earlier = []
+            (earlier, earlierTasks) = ([], [])
             startsWithSummary = summary
         }
         loadedIDs = messages.compactMap { $0["uuid"]?.string }
@@ -331,6 +337,7 @@ public final class Conversation: Identifiable {
         var builder = TranscriptBuilder()
         for m in messages { builder.add(m) }
         earlier = builder.items
+        earlierTasks = builder.tasks
         if !more { startsWithSummary = nil }
     }
 
@@ -356,7 +363,7 @@ public final class Conversation: Identifiable {
     func unload() {
         preview = nil
         transcript = TranscriptBuilder()
-        earlier = []
+        (earlier, earlierTasks) = ([], [])
         startsWithSummary = nil
         loadedIDs = []
         historyLoaded = false

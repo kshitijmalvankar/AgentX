@@ -29,6 +29,8 @@ public enum TranscriptKind: Sendable, Equatable {
     case picture(path: String, description: String)
     case notice(String, isError: Bool)
     case result(RunSummary)
+    /// A command or helper that ran beside the chat ended, or another session wrote.
+    case background(SideTask)
 }
 
 public struct TranscriptItem: Identifiable, Sendable, Equatable {
@@ -56,6 +58,15 @@ public struct TranscriptBuilder: Sendable {
     }
 
     public private(set) var items: [TranscriptItem] = []
+    /// What was left running beside the chat, in the order it started.
+    public private(set) var tasks: [SideTask] = []
+    /// When each tool call was made, as the session's file says it.
+    private var calledAt: [String: String] = [:]
+    /// When the message being added was written, and who by when that isn't you.
+    private var writtenAt: String?
+    private var origin: JSONValue?
+    /// How many pictures came with the words being added.
+    private var pictures = 0
     private var toolIndex: [String: Int] = [:]
     /// The ids in `items`, so finding out whether one is taken doesn't go through all of them.
     private var ids: Set<String> = []
@@ -72,7 +83,8 @@ public struct TranscriptBuilder: Sendable {
         if let parent = message["parent_tool_use_id"], !parent.isNull { return }
         let uuid = message["uuid"]?.string ?? UUID().uuidString
         engine = message["engine"]?.string.flatMap(ChatEngine.init)
-        defer { engine = nil }
+        (writtenAt, origin) = (message["timestamp"]?.string, message["origin"])
+        defer { (engine, writtenAt, origin) = (nil, nil, nil) }
 
         switch message["type"]?.string {
         case "assistant":
@@ -91,7 +103,10 @@ public struct TranscriptBuilder: Sendable {
                 if !live { put(TranscriptItem(id: uuid, kind: .notice(Self.summedUp, isError: false))) }
                 return
             }
-            addBlocks(message["message"]?["content"], role: live ? "user-live" : "user", uuid: uuid)
+            var content = message["message"]?["content"]
+            // Notes for Claude only, like a skill's instructions.
+            if message["is_meta"]?.bool == true { content = .array((content?.array ?? []).filter { $0["type"]?.string == "tool_result" }) }
+            addBlocks(content, role: live ? "user-live" : "user", uuid: uuid)
         case "result":
             put(TranscriptItem(id: uuid, kind: .result(RunSummary(
                 isError: message["is_error"]?.bool ?? false,
@@ -111,6 +126,9 @@ public struct TranscriptBuilder: Sendable {
                 append(.assistant(answer), id: uuid)
             } else if message["subtype"]?.string == "status", let problem = message["compact_error"]?.string {
                 put(TranscriptItem(id: uuid, kind: .notice("Couldn't sum up the chat: \(problem)", isError: true)))
+            } else if message["subtype"]?.string == "task_notification", let task = SideTask(event: message) {
+                // It says this of everything that ran a while; a call you saw finish has its answer already.
+                if tasks.contains(where: { $0.id == task.id }) { finish(task, id: uuid) }
             } else if message["subtype"]?.string == "notice", let text = message["text"]?.string {
                 put(TranscriptItem(id: uuid, kind: .notice(text, isError: false)))
             }
@@ -122,9 +140,11 @@ public struct TranscriptBuilder: Sendable {
     /// What a command like /context answered. Claude Code wraps it in a tag, and may colour it for a terminal.
     static func commandOutput(_ text: String?) -> String? {
         guard let text, let out = tag("local-command-stdout", in: text) else { return nil }
-        let plain = out.replacing(#/\u{1B}\[[0-9;]*m/#, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let plain = withoutColours(out).trimmingCharacters(in: .whitespacesAndNewlines)
         return plain.isEmpty ? nil : plain
     }
+
+    static func withoutColours(_ text: String) -> String { text.replacing(#/\u{1B}\[[0-9;]*[A-Za-z]/#, with: "") }
 
     /// What went wrong in a turn, without Claude Code's notes to itself ("[ede_diagnostic] result_type=user …",
     /// which is all there is when you stopped it).
@@ -184,7 +204,11 @@ public struct TranscriptBuilder: Sendable {
 
         // A message that names its pictures shows them by name.
         let named = role == "user" && (content.array ?? []).contains { $0["text"]?.string.map { !Attachment.split($0).notes.isEmpty } ?? false }
-        for (i, block) in (content.array ?? []).enumerated() {
+        let blocks = content.array ?? [], hasWords = blocks.contains { $0["type"]?.string == "text" && $0["text"]?.string?.isEmpty == false }
+        pictures = role == "user" && !named && hasWords ? blocks.count { $0["type"]?.string == "image" } : 0
+        let areCounted = pictures > 0
+        defer { pictures = 0 }
+        for (i, block) in blocks.enumerated() {
             let id = "\(uuid)-\(i)"
             switch block["type"]?.string {
             case "text":
@@ -199,13 +223,14 @@ public struct TranscriptBuilder: Sendable {
             case "tool_use":
                 let call = ToolCall(id: block["id"]?.string ?? id, name: block["name"]?.string ?? "Tool", input: block["input"] ?? [:])
                 toolIndex[call.id] = items.count
+                calledAt[call.id] = writtenAt
                 append(.tool(call), id: id)
             case "tool_result":
                 attachResult(block)
             case "picture":
                 if let path = block["path"]?.string { append(.picture(path: path, description: block["description"]?.string ?? ""), id: id) }
             case "image":
-                if named { continue }
+                if named || areCounted { continue }   // the words say it
                 append(role == "assistant" ? .assistant(Self.picture) : .user(Self.picture), id: id)
             default:
                 break
@@ -214,10 +239,14 @@ public struct TranscriptBuilder: Sendable {
     }
 
     private mutating func addUserText(_ text: String, id: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        // Claude Code stores some bookkeeping as user text; hide or condense it.
-        if trimmed.hasPrefix("<system-reminder>") || trimmed.hasPrefix("<local-command-caveat>") { return }
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Claude Code stores some bookkeeping as user text; hide or condense it. Your own words can follow a reminder.
+        while trimmed.hasPrefix("<system-reminder>") {
+            guard let end = trimmed.range(of: "</system-reminder>") else { return }
+            trimmed = trimmed[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if trimmed.isEmpty || trimmed.hasPrefix("<local-command-caveat>") { return }
+        if addNote(trimmed, id: id) { return }
         if trimmed.hasPrefix("[Request interrupted") { append(.notice("Interrupted", isError: false), id: id); return }
         if let command = Self.tag("command-name", in: trimmed) {
             if command == "/compact" { return }   // the notice says it
@@ -230,10 +259,49 @@ public struct TranscriptBuilder: Sendable {
             return
         }
         // Screen context sent with a message shows as a short note, not the whole block.
-        let shown = ScreenContext.displayText(trimmed)
+        let shown = ScreenContext.displayText(QuotedText.withoutMarks(trimmed))
         if isAskedAgain(shown, to: engine) { return }
-        append(.user(shown), id: id)
+        let note = pictures == 0 ? "" : "\n\n(Attached \(pictures == 1 ? "a picture" : "\(pictures) pictures"))"
+        append(.user(shown + note), id: id)
+        pictures = 0
     }
+
+    /// What isn't from you, though it's kept as if it were, and commands you ran yourself with "!".
+    private mutating func addNote(_ text: String, id: String) -> Bool {
+        let from = origin?["kind"]?.string
+        if let command = Self.tag("bash-input", in: text), text.hasPrefix("<bash-input>") {
+            var call = ToolCall(id: id, name: "Bash", input: ["command": .string(command)])
+            call.result = Self.capped(["bash-stdout", "bash-stderr"].compactMap { Self.tag($0, in: text) }.map(Self.withoutColours).filter { !$0.isEmpty }.joined(separator: "\n"))
+            append(.tool(call), id: id)
+            return true
+        }
+        // The Claude app's own news about a session or a pull request.
+        let isNews = text.hasPrefix("<side-sessions-event>") || text.hasPrefix("<ci-monitor-event>")
+        guard from != "human" || isNews else { return false }
+        if text.hasPrefix("<task-notification>") {
+            for note in text.components(separatedBy: "<task-notification>").dropFirst() {
+                if let task = SideTask(note: note) { finish(task, id: id) }
+            }
+            return true
+        }
+        guard from != nil || isNews else { return false }
+        // Another session or helper, or something that starts by itself: never as if you wrote it.
+        let name = origin?["name"]?.string, title = from == "peer" ? "Message from \(name ?? "another session")" : "Message Claude got automatically"
+        let words = text.wholeMatch(of: #/(?s)<([a-z][\w-]*)[^>]*>(.*)</\1>/#).map { String($0.2) } ?? text
+        append(.background(SideTask(id: id, kind: .message, title: title, state: .done, report: words.trimmingCharacters(in: .whitespacesAndNewlines))), id: id)
+        return true
+    }
+
+    /// One that was running has ended. Its call says what ran and when it began.
+    private mutating func finish(_ ended: SideTask, id: String) {
+        var task = ended
+        if let index = toolIndex[task.id], case .tool(let call) = items[index].kind { task.command = call.input["command"]?.string }
+        if task.seconds == nil, let began = calledAt[task.id].flatMap(Self.date), let at = writtenAt.flatMap(Self.date), at > began { task.seconds = at.timeIntervalSince(began) }
+        if let index = tasks.firstIndex(where: { $0.id == task.id }) { tasks[index] = task } else { tasks.append(task) }
+        append(.background(task), id: id)
+    }
+
+    private static func date(_ text: String) -> Date? { try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
 
     private mutating func attachResult(_ block: JSONValue) {
         guard let toolID = block["tool_use_id"]?.string, let index = toolIndex[toolID],
@@ -241,6 +309,7 @@ public struct TranscriptBuilder: Sendable {
         call.result = Self.capped((block["content"] ?? .null).flattenedText)
         call.isError = block["is_error"]?.bool ?? false
         items[index].kind = .tool(call)
+        if let task = SideTask(started: call), !tasks.contains(where: { $0.id == task.id }) { tasks.append(task) }
     }
 
     private mutating func append(_ kind: TranscriptKind, id: String) {

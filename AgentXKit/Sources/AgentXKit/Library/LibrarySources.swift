@@ -153,8 +153,9 @@ enum LibraryConversations {
     }
 
     static func cleanTyped(_ raw: String) -> String {
-        var t = ScreenContext.split(raw).typed
-        for tag in ["system-reminder", "untrusted", "command-name", "command-message", "command-args", "local-command-stdout", "local-command-stderr", "local-command-caveat"] {
+        var t = QuotedText.withoutMarks(ScreenContext.split(raw).typed)
+        for tag in ["system-reminder", "untrusted", "command-name", "command-message", "command-args", "local-command-stdout", "local-command-stderr", "local-command-caveat",
+                    "task-notification", "agent-message", "bash-input", "bash-stdout", "bash-stderr"] {
             t = t.replacingOccurrences(of: "(?s)<\(tag)[^>]*>.*?</\(tag)>", with: "", options: .regularExpression)
         }
         t = t.trimmingCharacters(in: .whitespacesAndNewlines)

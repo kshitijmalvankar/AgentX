@@ -175,6 +175,7 @@ struct ConversationView: View {
 
     /// Phone sync, and the plan and terminal tabs.
     @ViewBuilder private var claudeCodeControls: some View {
+        BackgroundTasksButton(tasks: conversation.backgroundTasks, isOpen: conversation.isLive || !store.externalOwners(of: conversation).isEmpty)
         PhoneButton(conversation: conversation)
 
         Picker("View", selection: $tab) {
@@ -297,7 +298,7 @@ struct TranscriptView: View {
     /// ChatGPT's name goes above the first thing it did after your message. In a chat with `both`, Claude's does too.
     static func isFirst(_ item: TranscriptItem, after previous: TranscriptItem?, both: Bool = false) -> Bool {
         switch item.kind {
-        case .user: return false
+        case .user, .background: return false
         case .notice, .result: guard item.engine == .chatgpt else { return false }
         default: guard item.engine == .chatgpt || both else { return false }
         }
@@ -307,6 +308,7 @@ struct TranscriptView: View {
     static func gap(after previous: TranscriptKind, before item: TranscriptKind) -> CGFloat {
         switch (previous, item) {
         case (.tool, .tool), (.thinking, .tool), (.tool, .thinking): 2
+        case (.background, .background): 6
         case (_, .result): 4
         case (.user, _), (_, .user): 22
         default: 12
@@ -413,6 +415,8 @@ struct TranscriptRow: View, Equatable {
                 .frame(maxWidth: .infinity)
         case .result(let summary):
             ResultFooter(summary: summary)
+        case .background(let task):
+            BackgroundTaskRow(task: task)
         }
     }
 }
@@ -438,7 +442,7 @@ private struct UserBubble: View {
                 bubble
             }
             ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
-                Label(note, systemImage: note.hasPrefix("With a picture") || note.hasPrefix("Attached picture") ? "photo" : "paperclip")
+                Label(note, systemImage: note.hasPrefix("With a picture") || note.contains(#/^Attached (picture|a picture$|\d+ pictures$)/#) ? "photo" : "paperclip")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -453,11 +457,25 @@ private struct UserBubble: View {
         HStack {
             Spacer(minLength: 80)
             VStack(alignment: .leading, spacing: 6) {
-                Text(text)
-                    .font(.system(size: 14))
-                    .lineSpacing(3)
-                    .lineLimit(isLong && !expanded ? 8 : nil)
-                    .textSelection(.enabled)
+                ForEach(Array(QuotedText.parts(of: text).enumerated()), id: \.offset) { _, part in
+                    switch part {
+                    case .quote(let quote):
+                        Text(quote)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(2)
+                            .lineLimit(expanded ? nil : 3)
+                            .textSelection(.enabled)
+                            .padding(.leading, 10)
+                            .overlay(alignment: .leading) { Capsule().fill(.tint.opacity(0.5)).frame(width: 3) }
+                    case .words(let words):
+                        Text(words)
+                            .font(.system(size: 14))
+                            .lineSpacing(3)
+                            .lineLimit(isLong && !expanded ? 8 : nil)
+                            .textSelection(.enabled)
+                    }
+                }
                 if isLong {
                     Button(expanded ? "Show less" : "Show more") {
                         withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
@@ -533,8 +551,7 @@ private struct ResultFooter: View {
 
     private var duration: String? {
         guard let ms = summary.durationMs else { return nil }
-        let seconds = max(1, Int(ms / 1000))
-        return seconds >= 60 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds)s"
+        return SideTask.time(ms / 1000)
     }
 }
 

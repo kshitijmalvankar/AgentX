@@ -26,7 +26,7 @@ struct SharedChat: Equatable, Sendable {
         func isMessage(_ item: TranscriptItem) -> Bool {
             switch item.kind {
             case .user, .assistant, .picture, .tool: true
-            case .thinking, .notice, .result: false
+            case .thinking, .notice, .result, .background: false
             }
         }
         let last = started ? items.lastIndex { isMessage($0) && ($0.engine ?? .claude) == engine } : nil

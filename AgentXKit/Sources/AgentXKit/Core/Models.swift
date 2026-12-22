@@ -102,7 +102,7 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Hashable {
     public var liveState: String?
 
     public var id: String { sessionId }
-    public var title: String { customTitle ?? summary }
+    public var title: String { customTitle ?? QuotedText.withoutMarks(summary) }
     public var modifiedDate: Date { Date(timeIntervalSince1970: lastModified / 1000) }
     public var projectName: String { cwd.map { ($0 as NSString).lastPathComponent } ?? "Unknown project" }
     /// Both have answered in this chat.
