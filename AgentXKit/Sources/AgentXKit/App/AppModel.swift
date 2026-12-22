@@ -240,6 +240,7 @@ public final class AppModel {
         }
         sessions.titleOverride = { LocalTitles.shared[$0] }
         sessions.beforeStart = { [weak self] in await self?.securityReady?.value }
+        usage.beforeRefresh = { [weak self] in await self?.securityReady?.value }
         sessions.chatGPTBlockedReason = { [weak self] in await self?.chatGPT.blockedReason() }
         automations.onRunUpdate = { [weak self] run in
             let action = run.status == .running ? "started" : run.status.rawValue
@@ -458,6 +459,7 @@ public final class AppModel {
     public func reloadAccount() async {
         isLoadingAccount = true
         defer { isLoadingAccount = false }
+        await securityReady?.value   // agent-core starts no Claude Code before AgentX has checked it
         do {
             // One short-lived Claude Code process gives both the account and plan usage.
             let snapshot = try await client.call("account.snapshot")

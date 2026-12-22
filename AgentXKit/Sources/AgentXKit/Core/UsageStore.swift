@@ -74,6 +74,8 @@ public final class UsageStore {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored var onUpdate: (() -> Void)?
+    /// A reading can start Claude Code, so it waits until AgentX has checked that program.
+    @ObservationIgnored var beforeRefresh: (() async -> Void)?
 
     init(client: AgentClient) {
         self.client = client
@@ -128,6 +130,7 @@ public final class UsageStore {
         guard !isRefreshing, client.status == .ready else { return }
         isRefreshing = true
         defer { isRefreshing = false }
+        await beforeRefresh?()
         do {
             let json = try await client.call("account.usage")
             if let parsed = UsageParser.parse(json) {

@@ -30,6 +30,10 @@ const kill = setTimeout(() => {
   process.exit(1);
 }, 60_000);
 
+// The app only lets a Claude Code program it checked start; here it's the one npm installed.
+const engine = fileURLToPath(new URL(`../node_modules/@anthropic-ai/claude-agent-sdk-darwin-${process.arch}/claude`, import.meta.url));
+await call("security.configure", { claudePath: engine });
+
 const hello = await call("core.hello");
 console.log("core.hello      ", hello.result);
 

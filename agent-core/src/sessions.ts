@@ -33,12 +33,13 @@ import {
   type HookEvent,
   type PreToolUseHookInput,
   type PostToolUseHookInput,
+  type PostToolUseFailureHookInput,
 } from "@anthropic-ai/claude-agent-sdk";
 import { AsyncQueue } from "./asyncQueue.ts";
 import { codexService } from "./codex.ts";
 import { inOneList, inOrder, linkToClaude, listChats, readChat, type Row } from "./codexChats.ts";
 import { CodexSession } from "./codexSession.ts";
-import { datedByLastMessage } from "./lastActivity.ts";
+import { datedByLastMessage, lastMessageId } from "./lastActivity.ts";
 import { agentxServer, askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
 import { isReadOnlyConnectorTool, POLICY_INSTRUCTIONS, SessionPolicy, untrustedReminder } from "./policy.ts";
 import { handle, log, notify, request } from "./rpc.ts";
@@ -99,6 +100,12 @@ type SecurityConfig = {
   /** All connector tools that only read run without asking. Applies to running sessions too. */
   trustConnectorReads: boolean;
 };
+/** The Claude Code program to start: only the one the app checked. Without it nothing starts (the SDK would pick one by itself). */
+function verifiedClaude(): string {
+  if (!security.claudePath) throw new Error("Claude can't start: AgentX hasn't confirmed that the Claude Code engine is Anthropic's.");
+  return security.claudePath;
+}
+
 const security: SecurityConfig = { pathExceptions: [], trustedRoots: [], trustedTools: [], trustConnectorReads: false };
 let trustedToolSet: ReadonlySet<string> = new Set();
 
@@ -153,6 +160,7 @@ class LiveSession {
   readonly params: StartParams;
   /** Message ids this process knows about: the newest one when it resumed, plus everything it produced. */
   private readonly known = new Set<string>();
+  /** The conversation so far has been read: what this process knows about, and whether it held outside content. */
   private readonly baseline: Promise<void>;
   /** Security policy for assistant and unattended sessions (coding sessions keep Claude Code's own rules). */
   readonly policy: SessionPolicy | undefined;
@@ -162,7 +170,7 @@ class LiveSession {
   constructor(params: StartParams) {
     this.params = params;
     this.sessionId = params.resume;
-    this.baseline = params.resume ? this.rememberNewest(params.resume) : Promise.resolve();
+    const claude = verifiedClaude();
     const assistant = params.kind === "assistant";
     const unattended = params.unattended ?? false;
     this.policy = assistant || unattended
@@ -179,6 +187,7 @@ class LiveSession {
           trustConnectorReads: () => security.trustConnectorReads,
         })
       : undefined;
+    this.baseline = params.resume ? this.readHistory(params.resume) : Promise.resolve();
     const task = params.task?.goal?.trim() ? params.task : undefined;
     const append = [params.appendSystemPrompt, this.policy ? POLICY_INSTRUCTIONS : undefined, task ? taskInstructions(task.goal) : undefined]
       .filter(Boolean).join("\n\n") || undefined;
@@ -200,7 +209,7 @@ class LiveSession {
         includePartialMessages: true,
         canUseTool: this.canUseTool,
         hooks: this.policy ? this.policyHooks(this.policy) : undefined,
-        pathToClaudeCodeExecutable: security.claudePath,
+        pathToClaudeCodeExecutable: claude,
         mcpServers: assistant
           ? { ...params.mcpServers, agentx: macToolsServer(this.handle, { unattended, extra: taskTools }) }
           : task ? { ...params.mcpServers, agentx: agentxServer(taskTools) } : params.mcpServers,
@@ -224,6 +233,7 @@ class LiveSession {
         onFailure: "block",
         hooks: [async (input) => {
           const i = input as PreToolUseHookInput;
+          await this.baseline;   // what a resumed conversation read before counts
           const d = policy.beforeTool(i.tool_name, i.tool_input);
           if (d.decision === "allow-default") {
             return d.updatedInput ? { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: d.updatedInput } } : {};
@@ -241,12 +251,7 @@ class LiveSession {
         hooks: [async (input) => {
           const i = input as PostToolUseHookInput;
           this.logTool(i.tool_name, i.tool_input);
-          const source = policy.untrustedSource(i.tool_name, i.tool_input);
-          const newTaint = policy.afterTool(i.tool_name, i.tool_input);
-          if (newTaint) {
-            notify("session.policy", { handle: this.handle, sessionId: this.sessionId, taint: newTaint });
-            this.activity({ kind: "policy", action: "tainted", tool: i.tool_name, detail: newTaint });
-          }
+          const source = this.noteResult(policy, i);
           // Mac tool results are framed as untrusted in macTools.ts; remind Claude about built-in ones.
           if (source && !i.tool_name.startsWith("mcp__")) {
             return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: untrustedReminder(source) } };
@@ -254,7 +259,27 @@ class LiveSession {
           return {};
         }],
       }],
+      // A tool that failed can still have shown Claude something (a command's output, a server's message).
+      PostToolUseFailure: [{
+        hooks: [async (input) => {
+          const i = input as PostToolUseFailureHookInput;
+          const source = this.noteResult(policy, i);
+          return source ? { hookSpecificOutput: { hookEventName: "PostToolUseFailure", additionalContext: untrustedReminder(source) } } : {};
+        }],
+      }],
     };
+  }
+
+  /** What makes a tool's result untrusted, if anything does. The first one taints the session. */
+  private noteResult(policy: SessionPolicy, i: { tool_name: string; tool_input: unknown }): string | undefined {
+    const newTaint = policy.afterTool(i.tool_name, i.tool_input);
+    if (newTaint) this.reportTaint(newTaint, i.tool_name);
+    return policy.untrustedSource(i.tool_name, i.tool_input);
+  }
+
+  private reportTaint(taint: string, tool: string): void {
+    notify("session.policy", { handle: this.handle, sessionId: this.sessionId, taint });
+    this.activity({ kind: "policy", action: "tainted", tool, detail: taint });
   }
 
   /** One line for the app's activity log. */
@@ -317,13 +342,18 @@ class LiveSession {
     return messages.at(-1)?.uuid;
   }
 
-  private async rememberNewest(sessionId: string): Promise<void> {
+  private async readHistory(sessionId: string): Promise<void> {
+    let taint: string | undefined;
     try {
-      const newest = await this.newestMessageId(sessionId);
+      const messages = await getSessionMessages(sessionId, { dir: this.params.cwd });
+      const newest = messages.at(-1)?.uuid;
       if (newest) this.known.add(newest);
+      taint = this.policy?.taintIn(messages);
     } catch {
-      // History unreadable: staleness checks will simply report "not stale".
+      // Unreadable: staleness checks will simply report "not stale", and it counts as having read outside content.
+      taint = "an earlier part of this conversation";
     }
+    if (taint) this.markTainted(taint);
   }
 
   /**
@@ -334,6 +364,9 @@ class LiveSession {
     if (!this.sessionId || this.state !== "idle") return false;
     await this.baseline;
     if (this.known.size === 0) return false;
+    // Usually the end of the file is this process's own last message: no need to read all of a long one.
+    const last = await lastMessageId(this.sessionId);
+    if (last && this.known.has(last)) return false;
     const newest = await this.newestMessageId(this.sessionId);
     const stale = !!newest && !this.known.has(newest);
     if (stale) log(`session ${this.handle.slice(0, 8)}: newest message ${newest!.slice(0, 8)} came from another app`);
@@ -355,8 +388,7 @@ class LiveSession {
   markTainted(reason: string): void {
     if (!this.policy || this.policy.taint || !reason.trim()) return;
     this.policy.taint = reason.trim();
-    notify("session.policy", { handle: this.handle, sessionId: this.sessionId, taint: this.policy.taint });
-    this.activity({ kind: "policy", action: "tainted", tool: "context", detail: this.policy.taint });
+    this.reportTaint(this.policy.taint, "context");
   }
 
   /** Plan usage through this session's own process (no extra process needed). */
@@ -527,7 +559,7 @@ async function withProbe<T>(fn: (q: Query) => Promise<T>): Promise<T> {
   const input = new AsyncQueue<SDKUserMessage>();
   const q = query({
     prompt: input,
-    options: { cwd: homedir(), settingSources: [...ALL_SETTINGS], persistSession: false },
+    options: { cwd: homedir(), settingSources: [...ALL_SETTINGS], persistSession: false, pathToClaudeCodeExecutable: verifiedClaude() },
   });
   try {
     return await fn(q);

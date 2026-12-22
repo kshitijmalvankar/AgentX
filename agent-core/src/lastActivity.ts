@@ -33,6 +33,28 @@ export function lastMessageTime(text: string): number | undefined {
   return undefined;
 }
 
+/** The id of the last user or assistant message in a session's own line (not a helper agent's), from the end of its file. */
+export async function lastMessageId(sessionId: string, root?: string): Promise<string | undefined> {
+  const path = (await sessionFiles(root)).get(sessionId);
+  const file = path ? await open(path, "r").catch(() => undefined) : undefined;
+  if (!file) return undefined;
+  try {
+    const { size } = await file.stat();
+    const length = Math.min(256 * 1024, size), buffer = Buffer.alloc(length);
+    await file.read(buffer, 0, length, size - length);
+    for (const line of buffer.toString("utf8").split("\n").reverse()) {
+      if (!looksLikeMessage.test(line)) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (messageKinds.has(entry.type) && !entry.isSidechain && typeof entry.uuid === "string") return entry.uuid;
+      } catch { /* the first line of a tail is usually cut off */ }
+    }
+    return undefined;
+  } finally {
+    await file.close();
+  }
+}
+
 type Cached = { mtimeMs: number; size: number; time?: number };
 const cache = new Map<string, Cached>();
 
