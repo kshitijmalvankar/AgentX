@@ -48,6 +48,12 @@ public struct TranscriptItem: Identifiable, Sendable, Equatable {
 public struct TranscriptBuilder: Sendable {
     /// Stands for a picture in a message; the picture itself is not kept in memory.
     static let picture = "[image]"
+    static let summedUp = "Claude summed up the chat so far to make room"
+    /// Claude Code's summary of a chat, which it keeps as a message of yours.
+    static func isSummary(_ message: JSONValue) -> Bool {
+        let content = message["message"]?["content"]
+        return message["type"]?.string == "user" && (content?.string ?? content?[0]?["text"]?.string)?.hasPrefix("This session is being continued from a previous conversation") == true
+    }
 
     public private(set) var items: [TranscriptItem] = []
     private var toolIndex: [String: Int] = [:]
@@ -81,6 +87,10 @@ public struct TranscriptBuilder: Sendable {
             }
             addBlocks(message["message"]?["content"], role: "assistant", uuid: uuid)
         case "user":
+            if Self.isSummary(message) {
+                if !live { put(TranscriptItem(id: uuid, kind: .notice(Self.summedUp, isError: false))) }
+                return
+            }
             addBlocks(message["message"]?["content"], role: live ? "user-live" : "user", uuid: uuid)
         case "result":
             put(TranscriptItem(id: uuid, kind: .result(RunSummary(
@@ -96,7 +106,7 @@ public struct TranscriptBuilder: Sendable {
             }
         case "system":
             if message["subtype"]?.string == "compact_boundary" {
-                put(TranscriptItem(id: uuid, kind: .notice("Claude summed up the chat so far to make room", isError: false)))
+                put(TranscriptItem(id: uuid, kind: .notice(Self.summedUp, isError: false)))
             } else if message["subtype"]?.string == "local_command", let answer = Self.commandOutput(message["content"]?.string) {
                 append(.assistant(answer), id: uuid)
             } else if message["subtype"]?.string == "status", let problem = message["compact_error"]?.string {
@@ -207,12 +217,13 @@ public struct TranscriptBuilder: Sendable {
         if trimmed.hasPrefix("<system-reminder>") || trimmed.hasPrefix("<local-command-caveat>") { return }
         if trimmed.hasPrefix("[Request interrupted") { append(.notice("Interrupted", isError: false), id: id); return }
         if let command = Self.tag("command-name", in: trimmed) {
+            if command == "/compact" { return }   // the notice says it
             let args = Self.tag("command-args", in: trimmed) ?? ""
             append(.user("\(command) \(args)".trimmingCharacters(in: .whitespaces)), id: id)   // as you typed it
             return
         }
         if trimmed.hasPrefix("<local-command-stdout>") {
-            if let answer = Self.commandOutput(trimmed) { append(.assistant(answer), id: id) }
+            if let answer = Self.commandOutput(trimmed), !answer.hasPrefix("Compacted") { append(.assistant(answer), id: id) }
             return
         }
         // Screen context sent with a message shows as a short note, not the whole block.

@@ -370,6 +370,18 @@ public final class SessionStore {
         }
     }
 
+    /// Show more of what came before Claude summed up the chat.
+    func loadEarlier(_ c: Conversation) async {
+        guard let id = c.claudeId, let before = c.startsWithSummary else { return }
+        do {
+            let found = try await client.call("sessions.earlier", ["sessionId": .string(id), "before": .string(before), "limit": .number(Double(c.earlier.count + 300)),
+                                                                   "shown": .array(c.loadedIDs.map(JSONValue.string))])
+            c.showEarlier(found["messages"]?.array ?? [], more: found["more"]?.bool ?? false)
+        } catch {
+            c.error = "Couldn't load earlier messages: \(error.localizedDescription)"
+        }
+    }
+
     /// Bring the transcript up to the session's newest main line on disk.
     /// When nothing was added live, only the new messages are fetched (checked
     /// against the last one already loaded); otherwise it's a full reload.

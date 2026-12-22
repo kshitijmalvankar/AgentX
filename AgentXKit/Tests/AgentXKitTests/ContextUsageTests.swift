@@ -42,3 +42,33 @@ struct ContextUsageTests {
         #expect(ContextUsage.short(1_250_000) == "1.2M")
     }
 }
+
+@Suite("A chat Claude summed up")
+@MainActor
+struct SummedUpChatTests {
+    private func message(_ json: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)) }
+
+    @Test func theSummaryIsANoteAndTheEarlierPartCanBeShown() throws {
+        let c = Conversation(id: "s", sessionId: "s", cwd: "/p", title: "t")
+        let summary = try message(#"{"type":"user","uuid":"s1","message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context. Summary: …"}}"#)
+        let rest = [
+            try message(#"{"type":"user","uuid":"c1","message":{"role":"user","content":"<command-name>/compact</command-name><command-args></command-args>"}}"#),
+            try message(#"{"type":"user","uuid":"c2","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"}}"#),
+            try message(#"{"type":"user","uuid":"u9","message":{"role":"user","content":"go on"}}"#),
+        ]
+        c.replaceHistory([summary] + rest)
+        #expect(c.items.map(\.kind) == [.notice(TranscriptBuilder.summedUp, isError: false), .user("go on")])
+        #expect(c.startsWithSummary == "s1")
+        #expect(c.loadedIDs == ["s1", "c1", "c2", "u9"])
+
+        c.showEarlier([try message(#"{"type":"user","uuid":"u1","message":{"role":"user","content":"hello"}}"#)], more: false)
+        #expect(c.earlier.map(\.kind) == [.user("hello")])
+        #expect(c.startsWithSummary == nil)
+        // The same chat read again keeps what you opened.
+        c.replaceHistory([summary] + rest)
+        #expect(c.earlier.count == 1)
+        #expect(c.startsWithSummary == nil)
+        c.unload()
+        #expect(c.earlier.isEmpty)
+    }
+}

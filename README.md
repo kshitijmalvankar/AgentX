@@ -160,7 +160,7 @@ Run the tests, commit, then `scripts/install.sh`.
 
 ### Context and plan limits
 
-The end of the row under the message field shows how full the chat is and how much of your plan is used, such as "Context 14% · Plan 61%". Click it for the details: what takes up the room, each plan limit with its reset time, and **Sum Up Now**. That runs Claude Code's `/compact`: Claude replaces the chat so far with a summary and goes on from that. It also happens by itself when a chat is nearly full.
+The end of the row under the message field shows how full the chat is and how much of your plan is used, such as "Context 14% · Plan 61%". Click it for the details: what takes up the room, each plan limit with its reset time, and **Sum Up Now**. That runs Claude Code's `/compact`: Claude replaces the chat so far with a summary and goes on from that. It also happens by itself when a chat is nearly full. A chat that was summed up opens at the summary, with **Show Earlier Messages** for the rest.
 
 The count comes from Claude Code (`getContextUsage`) and costs nothing. For a chat that isn't running, it's worked out from the last answer.
 

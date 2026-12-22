@@ -71,6 +71,12 @@ public final class Conversation: Identifiable {
     private var lastModel: String?
     /// How full the chat is, as Claude Code counts it while it runs, or from its last answer on disk.
     var context: ContextUsage?
+    /// Messages from before Claude summed up the chat, once you've asked for them.
+    private(set) var earlier: [TranscriptItem] = []
+    /// The summary the loaded part starts with, while there may be more before it.
+    private(set) var startsWithSummary: String?
+    /// The loaded messages' ids (what the earlier part leaves out).
+    @ObservationIgnored private(set) var loadedIDs: [String] = []
     /// Claude is summing up the chat to make room.
     private(set) var isSummingUp = false
     /// The model the next message goes to; nil for the default.
@@ -277,6 +283,14 @@ public final class Conversation: Identifiable {
     }
 
     /// Append messages that follow what's already loaded from disk.
+    /// What came before the summary, and whether there's more.
+    func showEarlier(_ messages: [JSONValue], more: Bool) {
+        var builder = TranscriptBuilder()
+        for m in messages { builder.add(m) }
+        earlier = builder.items
+        if !more { startsWithSummary = nil }
+    }
+
     func appendHistory(_ messages: [JSONValue]) {
         guard !messages.isEmpty else { return }
         for m in messages { transcript.add(m) }
@@ -296,6 +310,8 @@ public final class Conversation: Identifiable {
     /// Free the transcript (it's reloaded from disk when shown again).
     func unload() {
         transcript = TranscriptBuilder()
+        earlier = []
+        startsWithSummary = nil
         historyLoaded = false
         historyCount = 0
         lastHistoryUUID = nil
@@ -307,6 +323,12 @@ public final class Conversation: Identifiable {
         var builder = TranscriptBuilder()
         for m in messages { builder.add(m) }
         transcript = builder
+        let summary = chatGPTId == nil ? messages.first.flatMap { TranscriptBuilder.isSummary($0) ? $0["uuid"]?.string : nil } : nil
+        if summary == nil || summary != loadedIDs.first {
+            earlier = []
+            startsWithSummary = summary
+        }
+        loadedIDs = messages.compactMap { $0["uuid"]?.string }
         clearDraft()
         hasLiveItems = false
         historyCount = 0

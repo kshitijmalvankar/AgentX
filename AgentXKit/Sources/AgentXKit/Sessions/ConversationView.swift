@@ -220,7 +220,9 @@ struct ConversationView: View {
 // MARK: - Transcript
 
 struct TranscriptView: View {
+    @Environment(AppModel.self) private var model
     let conversation: Conversation
+    @State private var isLoadingEarlier = false
     /// Messages from this index on arrived while you watched, so they ease in (history doesn't).
     @State private var settledFor: String?
     @State private var settledCount = Int.max
@@ -232,14 +234,28 @@ struct TranscriptView: View {
                     if conversation.isLoadingHistory && conversation.items.isEmpty {
                         ProgressView("Loading history…").frame(maxWidth: .infinity).padding(.top, 40)
                     }
-                    let items = conversation.items, both = conversation.claudeId != nil && conversation.chatGPTId != nil
+                    if conversation.startsWithSummary != nil {
+                        Button(isLoadingEarlier ? "Loading…" : "Show Earlier Messages") {
+                            isLoadingEarlier = true
+                            Task {
+                                await model.sessions.loadEarlier(conversation)
+                                isLoadingEarlier = false
+                            }
+                        }
+                        .secondaryButton()
+                        .controlSize(.small)
+                        .disabled(isLoadingEarlier)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 14)
+                    }
+                    let items = conversation.earlier + conversation.items, both = conversation.claudeId != nil && conversation.chatGPTId != nil
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         // Finished rows don't change: skip re-rendering them (Markdown is costly).
                         VStack(alignment: .leading, spacing: 6) {
                             if Self.isFirst(item, after: index == 0 ? nil : items[index - 1], both: both) { EngineMark(engine: item.engine ?? .claude) }
                             TranscriptRow(item: item, cwd: conversation.cwd).equatable()
                         }
-                        .arrives(distance: 8, enabled: settledFor == conversation.id && index >= settledCount)
+                        .arrives(distance: 8, enabled: settledFor == conversation.id && index - conversation.earlier.count >= settledCount)
                         .padding(.top, index == 0 ? 0 : Self.gap(after: items[index - 1].kind, before: item.kind))
                     }
                     // Streaming text redraws only this part of the transcript.

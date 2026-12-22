@@ -43,6 +43,7 @@ import { CodexSession } from "./codexSession.ts";
 import { chatCommands, merged, projectCommands, type ChatCommand } from "./commands.ts";
 import { contextReport } from "./context.ts";
 import { defaultByName, settingsNameAModel } from "./defaultModel.ts";
+import { earlierMessages } from "./earlier.ts";
 import { datedByLastMessage, lastMessageId } from "./lastActivity.ts";
 import { agentxServer, askTierTools, autoAllowedTools, macToolsServer, toolDefinitions, untrustedToolSources } from "./macTools.ts";
 import { isReadOnlyConnectorTool, POLICY_INSTRUCTIONS, SessionPolicy, untrustedReminder } from "./policy.ts";
@@ -697,6 +698,9 @@ export function registerSessionHandlers(): void {
     const claude = p.sessionId ? await getSessionMessages(p.sessionId, { dir: p.dir }) : [];
     return inOrder(claude, chatgpt).slice(p.offset ?? 0);
   });
+
+  // From before Claude summed up the chat.
+  handle("sessions.earlier", (p: { sessionId: string; before: string; shown: string[]; limit: number }) => earlierMessages(p));
 
   handle("session.start", async (raw: StartParams) => {
     const p = withoutNulls(raw);
