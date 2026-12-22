@@ -18,6 +18,7 @@ struct ConversationView: View {
 
     @State private var tab: Tab = .chat
     @State private var draft = ""
+    @State private var attachments: [Attachment] = []
     /// What the assistant you're about to write to hasn't seen, and whether it gets that.
     @State private var unseen: SharedChat?
     @State private var share = true
@@ -43,7 +44,9 @@ struct ConversationView: View {
                 } else {
                     ChatSwitchCard(conversation: conversation, draft: $draft, unseen: unseen, share: $share)
                     Composer(text: $draft, isWorking: conversation.isWorking, recipient: next.name,
-                             skills: next == .claude ? SkillSource(folder: conversation.cwd, handle: conversation.liveHandle) : nil, send: send,
+                             skills: next == .claude ? SkillSource(folder: conversation.cwd, handle: conversation.liveHandle) : nil,
+                             project: next == .claude && conversation.kind == .coding ? conversation.cwd : nil,
+                             attachments: $attachments, takesAttachments: next == .claude, send: send,
                              stop: { Task { await store.interrupt(conversation) } }) {
                         HStack(spacing: 14) {
                             if EngineSwitch.isShown(for: conversation, chatGPTReady: model.chatGPT.isReady) { EngineSwitch(conversation: conversation) }
@@ -75,12 +78,13 @@ struct ConversationView: View {
 
     private func send(_ text: String) {
         // Exactly what the card shows.
-        let shared = share ? unseen?.asking(text) : nil, to = next
+        let shared = share ? unseen?.asking(text) : nil, to = next, attached = attachments
+        attachments = []
         // Asking Claude about your Mac isn't a matter of taste: ChatGPT can't.
         let isTaste = conversation.isYourSwitch && !conversation.hasTaughtPick && !(to == .claude && ChatRouter.needsMac(text))
         Task {
-            let sent = await store.send(text, in: conversation, to: to, sharing: shared)
-            if !sent, draft.isEmpty { draft = text }
+            let sent = await store.send(text, in: conversation, to: to, sharing: shared, attachments: attached)
+            if !sent, draft.isEmpty, attachments.isEmpty { (draft, attachments) = (text, attached) }
             guard sent, isTaste else { return }
             conversation.hasTaughtPick = true
             await model.learnPick(to, for: text)
@@ -418,8 +422,8 @@ private struct UserBubble: View {
             } else if !text.isEmpty {
                 bubble
             }
-            ForEach(notes, id: \.self) { note in
-                Label(note, systemImage: note.hasPrefix("With a picture") ? "photo" : "paperclip")
+            ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+                Label(note, systemImage: note.hasPrefix("With a picture") || note.hasPrefix("Attached picture") ? "photo" : "paperclip")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -529,44 +533,76 @@ struct Composer<Controls: View>: View {
     var recipient = "Claude"
     /// Where "/" finds skills; nil where there are none (ChatGPT).
     var skills: SkillSource?
+    /// The folder whose files "@" finds; nil where there's no project.
+    var project: String?
+    /// What goes along with the message.
+    @Binding var attachments: [Attachment]
+    /// Files and pictures go to Claude only.
+    var takesAttachments = true
     let send: (String) -> Void
     let stop: () -> Void
     /// A row under the field (the model and mode menus for sessions).
     @ViewBuilder var controls: Controls
     @FocusState private var focused: Bool
     @State private var sent = 0
-    /// The skill Return picks.
+    /// The skill or file Return picks.
     @State private var selected = 0
     /// You closed the list with Esc: it stays closed for this message.
     @State private var closed = false
     /// Opened with the button over a message you've already begun: the skill goes in front of it.
     @State private var browsing = false
+    /// The project's files that fit what follows "@".
+    @State private var files: [String] = []
+    /// Why something couldn't be attached.
+    @State private var problem: String?
 
-    /// What to look for among the skills; nil when the list is closed.
-    private var query: String? {
-        guard skills != nil, !closed else { return nil }
-        return browsing ? "" : ChatCommand.query(in: text)
+    /// What to look for among the skills or the project's files.
+    private enum Search: Hashable { case skill(String), file(String) }
+
+    /// nil when the list is closed.
+    private var search: Search? {
+        guard !closed else { return nil }
+        if skills != nil, let query = browsing ? "" : ChatCommand.query(in: text) { return .skill(query) }
+        if project != nil, let query = ProjectFiles.query(in: text) { return .file(query) }
+        return nil
     }
 
-    private var matches: [ChatCommand] {
-        guard let query, let skills else { return [] }
-        return model.skills.commands(in: skills.folder).matching(query)
+    private var matches: [ChatSuggestion] {
+        switch search {
+        case .skill(let query): skills.map { model.skills.commands(in: $0.folder).matching(query).map(ChatSuggestion.skill) } ?? []
+        case .file: files.map(ChatSuggestion.file)
+        case nil: []
+        }
+    }
+
+    private var isLooking: Bool { if case .file = search { model.projectFiles.isLoading } else { model.skills.isLoading } }
+    private var nothing: String {
+        if case .file = search { return isLooking ? "Finding files…" : "No file here has that name." }
+        return isLooking ? "Finding your skills…" : "No skill has that name."
+    }
+
+    private var skillSearch: SkillSource? { if case .skill = search { skills } else { nil } }
+    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty }
+    private var problemShown: String? {
+        !takesAttachments && !attachments.isEmpty ? "Files and pictures can only go to Claude. Remove them, or ask Claude." : problem
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if !attachments.isEmpty || problem != nil { AttachmentRow(attachments: $attachments, problem: problemShown) }
             field
                 .overlay(alignment: .top) {
                     // Grows upwards from a line along the field's top edge.
                     Color.clear.frame(height: 0).overlay(alignment: .bottom) {
-                        if query != nil {
-                            SkillList(commands: matches, selected: selected, isLoading: model.skills.isLoading, pick: pick)
+                        if search != nil {
+                            SuggestionList(suggestions: matches, selected: selected, empty: nothing, isLoading: isLooking, pick: pick)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.bottom, 8)
                         }
                     }
                 }
             HStack(spacing: 14) {
+                if takesAttachments { AttachButton(attachments: $attachments, problem: $problem) }
                 if skills != nil {
                     Button("Skills", systemImage: "wand.and.stars", action: toggleSkills)
                         .labelStyle(.iconOnly)
@@ -581,16 +617,29 @@ struct Composer<Controls: View>: View {
         .padding(.horizontal, 28)
         .padding(.top, 8)
         .padding(.bottom, 16)
-        .zIndex(1)   // the skills list lies over what's above
+        .modifier(TakesAttachments(attachments: $attachments, problem: $problem, isOn: takesAttachments, isFocused: focused))
+        .zIndex(1)   // the list lies over what's above
         .onAppear { focused = true }
         .onChange(of: text) {
             selected = 0
             browsing = false
-            if ChatCommand.query(in: text) == nil { closed = false }
+            if ChatCommand.query(in: text) == nil, ProjectFiles.query(in: text) == nil { closed = false }
         }
-        .task(id: query == nil ? nil : skills) {
-            guard query != nil, let skills else { return }
+        .onChange(of: attachments) { if attachments.isEmpty { problem = nil } }
+        .task(id: skillSearch) {
+            guard let skills = skillSearch else { return }
             await model.skills.refresh(skills.folder, handle: skills.handle)
+        }
+        .task(id: search) {
+            guard case .file(let query) = search, let project else { return }
+            // What's known from last time right away, then the project as it is now.
+            for isFresh in [false, true] {
+                if isFresh { await model.projectFiles.refresh(project) }
+                let all = model.projectFiles.byFolder[project] ?? []
+                let found = await Task.detached { ProjectFiles.matching(query, in: all) }.value
+                guard !Task.isCancelled else { return }
+                files = found
+            }
         }
     }
 
@@ -610,8 +659,8 @@ struct Composer<Controls: View>: View {
                     return .handled
                 }
                 .onKeyPress(.escape) {
-                    guard query != nil else { return .ignored }
-                    closeSkills()
+                    guard search != nil else { return .ignored }
+                    closeList()
                     return .handled
                 }
                 .padding(.horizontal, 14)
@@ -636,44 +685,48 @@ struct Composer<Controls: View>: View {
                 .labelStyle(.iconOnly)
                 .primaryButton()
                 .controlSize(.large)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(isEmpty || problemShown != problem)
         }
     }
 
     private func submit() {
-        // Return takes the selected skill first, unless its name is already typed out.
-        if query != nil, matches.indices.contains(selected), text != "/" + matches[selected].name {
+        // Return takes the selected skill or file first, unless its name is already typed out.
+        if search != nil, matches.indices.contains(selected), !text.hasSuffix(matches[selected].id) {
             pick(matches[selected])
             return
         }
         let value = text
-        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !isEmpty, problemShown == problem else { return }
         text = ""
+        problem = nil
         sent += 1
         send(value)
     }
 
     private func move(_ by: Int) -> KeyPress.Result {
         let count = matches.count
-        guard query != nil, count > 0 else { return .ignored }
+        guard search != nil, count > 0 else { return .ignored }
         selected = (selected + by + count) % count
         return .handled
     }
 
-    private func pick(_ command: ChatCommand) {
-        text = "/\(command.name) " + (browsing ? text : "")
+    private func pick(_ suggestion: ChatSuggestion) {
+        switch suggestion {
+        case .skill(let command): text = "/\(command.name) " + (browsing ? text : "")
+        case .file(let path): text = ProjectFiles.naming(path, in: text)
+        }
         focused = true
     }
 
     private func toggleSkills() {
         focused = true
-        if query != nil { return closeSkills() }
+        if case .skill = search { return closeList() }
         closed = false
         selected = 0
         if text.isEmpty { text = "/" } else { browsing = true }
     }
 
-    private func closeSkills() {
+    private func closeList() {
         if text == "/" { text = "" } else { closed = !browsing }
         browsing = false
     }
@@ -681,7 +734,7 @@ struct Composer<Controls: View>: View {
 
 extension Composer where Controls == EmptyView {
     init(text: Binding<String>, isWorking: Bool, recipient: String = "Claude", send: @escaping (String) -> Void, stop: @escaping () -> Void) {
-        self.init(text: text, isWorking: isWorking, recipient: recipient, send: send, stop: stop) { EmptyView() }
+        self.init(text: text, isWorking: isWorking, recipient: recipient, attachments: .constant([]), takesAttachments: false, send: send, stop: stop) { EmptyView() }
     }
 }
 

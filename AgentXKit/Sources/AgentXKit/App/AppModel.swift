@@ -64,6 +64,7 @@ public final class AppModel {
     public let client = AgentClient()
     public let sessions: SessionStore
     let skills = SkillStore()
+    let projectFiles = ProjectFileStore()
     /// Terminal tab processes (kept alive across tab and session switches).
     public let terminals = TerminalStore()
     /// The Mac's vitals (sampled only while something shows them).
@@ -384,14 +385,14 @@ public final class AppModel {
     /// a new chat, whoever answers now in one that's open).
     @discardableResult
     func askAssistant(_ prompt: String, in conversation: Conversation? = nil, engine: ChatEngine? = nil, plan: ChatPlan? = nil,
-                      taint: String? = nil, images: [JSONValue] = []) async -> Conversation {
+                      taint: String? = nil, images: [JSONValue] = [], attachments: [Attachment] = []) async -> Conversation {
         if let conversation {
             let shared = engine.flatMap { conversation.unseen(by: $0, asking: prompt) }
-            await sessions.send(prompt, in: conversation, to: engine, sharing: shared, images: images, taint: taint)
+            await sessions.send(prompt, in: conversation, to: engine, sharing: shared, images: images, attachments: attachments, taint: taint)
             return conversation
         }
         let engine = engine ?? .claude
-        return await sessions.startAssistant(prompt: prompt, engine: engine, plan: plan, setup: plan.map(setup) ?? .init(), taint: taint, images: images)
+        return await sessions.startAssistant(prompt: prompt, engine: engine, plan: plan, setup: plan.map(setup) ?? .init(), taint: taint, images: images, attachments: attachments)
     }
 
     /// The model and effort a new chat starts with.

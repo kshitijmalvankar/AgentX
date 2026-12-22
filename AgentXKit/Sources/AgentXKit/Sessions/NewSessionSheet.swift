@@ -8,6 +8,9 @@ struct NewSessionSheet: View {
 
     @State private var folder: String = ""
     @State private var prompt = ""
+    @State private var attachments: [Attachment] = []
+    @State private var problem: String?
+    @FocusState private var isWriting: Bool
     @State private var modelChoice: String = ""
     @State private var mode: PermissionModeOption = .default
     @State private var starting = false
@@ -37,13 +40,21 @@ struct NewSessionSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("What should Claude do?").font(.headline)
+                HStack {
+                    Text("What should Claude do?").font(.headline)
+                    Spacer()
+                    // A long task starts with its goal alone.
+                    if !keepGoing { AttachButton(attachments: $attachments, problem: $problem) }
+                }
                 TextEditor(text: $prompt)
+                    .focused($isWriting)
                     .font(.body)
                     .frame(minHeight: 120)
                     .scrollContentBackground(.hidden)
                     .padding(6)
                     .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: Radius.field))
+                    .modifier(TakesAttachments(attachments: $attachments, problem: $problem, isOn: !keepGoing, isFocused: isWriting))
+                if !keepGoing, !attachments.isEmpty || problem != nil { AttachmentRow(attachments: $attachments, problem: problem) }
             }
 
             HStack(spacing: 16) {
@@ -111,7 +122,7 @@ struct NewSessionSheet: View {
     private func start() {
         starting = true
         let (folder, prompt, choice, mode) = (folder, prompt, modelChoice, mode)
-        let (keepGoing, minutes) = (keepGoing, minutes)
+        let (keepGoing, minutes, attachments) = (keepGoing, minutes, attachments)
         model.sidebar = .sessions
         dismiss()
         Task {
@@ -119,7 +130,7 @@ struct NewSessionSheet: View {
                 await model.taskRunner.start(kind: .coding, cwd: folder, goal: prompt, limits: .init(maxWorkMinutes: minutes),
                                              model: choice.isEmpty ? nil : choice, mode: mode)
             } else {
-                await model.sessions.startNew(cwd: folder, prompt: prompt, model: choice.isEmpty ? nil : choice, mode: mode)
+                await model.sessions.startNew(cwd: folder, prompt: prompt, model: choice.isEmpty ? nil : choice, mode: mode, attachments: attachments)
             }
         }
     }

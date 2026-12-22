@@ -29,6 +29,7 @@ import {
   SENSITIVE_PATH_RULES, absolutePath, displayPath, isInside, realPath, resolvedCandidates, runsByItself, secretsInside, sensitivePathReason,
 } from "./pathRules.ts";
 import { checkCommand, maySendData } from "./shellGuard.ts";
+import { attachedIn } from "./attachments.ts";
 
 /** Tools that can send data somewhere or leave instructions behind. Ask while tainted. */
 export const EGRESS_TOOLS = new Set([
@@ -303,6 +304,9 @@ export class SessionPolicy {
         } else if (block?.type === "text" && typeof block.text === "string") {
           const source = /<untrusted source="([^"]{1,200})">/.exec(block.text)?.[1];
           if (source) return source;
+          const attached = attachedIn(block.text);
+          const file = attached.files.map((file_path) => this.untrustedSource("Read", { file_path })).find(Boolean);
+          if (file || attached.pictures) return file ?? "a picture you attached";
           if (block.text.startsWith("This session is being continued from a previous conversation")) return "an earlier part of this conversation";
         }
       }

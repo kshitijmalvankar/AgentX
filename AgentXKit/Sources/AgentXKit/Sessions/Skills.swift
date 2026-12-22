@@ -65,21 +65,65 @@ struct SkillSource: Hashable {
     var handle: String?
 }
 
+/// Something the list over the chat box offers: a skill after "/", a file after "@".
+enum ChatSuggestion: Identifiable, Hashable {
+    case skill(ChatCommand)
+    case file(String)
+
+    var id: String {
+        switch self {
+        case .skill(let c): "/" + c.name
+        case .file(let path): "@" + path
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .skill(let c): c.builtin ? "terminal" : "wand.and.stars"
+        case .file(let path): path.hasSuffix("/") ? "folder" : "doc.text"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .skill(let c): c.title
+        case .file(let path): (path as NSString).lastPathComponent
+        }
+    }
+
+    /// What a skill does, or the folder a file is in.
+    var detail: String {
+        switch self {
+        case .skill(let c): c.description
+        case .file(let path): (path as NSString).deletingLastPathComponent
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .skill(let c): "/\(c.name)\n\(c.description)"
+        case .file(let path): path
+        }
+    }
+}
+
 /// The list over the chat box.
-struct SkillList: View {
-    let commands: [ChatCommand]
+struct SuggestionList: View {
+    let suggestions: [ChatSuggestion]
     let selected: Int
+    /// What to say while there's nothing to show.
+    let empty: String
     let isLoading: Bool
-    let pick: (ChatCommand) -> Void
+    let pick: (ChatSuggestion) -> Void
 
     private static let rowHeight: CGFloat = 32
 
     var body: some View {
         Group {
-            if commands.isEmpty {
+            if suggestions.isEmpty {
                 HStack(spacing: 8) {
                     if isLoading { ProgressView().controlSize(.small) }
-                    Text(isLoading ? "Finding your skills…" : "No skill has that name.").foregroundStyle(.secondary)
+                    Text(empty).foregroundStyle(.secondary)
                     Spacer()
                 }
                 .font(.callout)
@@ -89,14 +133,14 @@ struct SkillList: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
-                                Row(command: command, isSelected: index == selected, pick: { pick(command) })
+                            ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
+                                Row(suggestion: suggestion, isSelected: index == selected, pick: { pick(suggestion) })
                                     .frame(height: Self.rowHeight)
                             }
                         }
                     }
-                    .frame(height: CGFloat(min(commands.count, 8)) * Self.rowHeight)
-                    .onChange(of: selected) { if commands.indices.contains(selected) { proxy.scrollTo(commands[selected].id) } }
+                    .frame(height: CGFloat(min(suggestions.count, 8)) * Self.rowHeight)
+                    .onChange(of: selected) { if suggestions.indices.contains(selected) { proxy.scrollTo(suggestions[selected].id) } }
                 }
             }
         }
@@ -105,11 +149,11 @@ struct SkillList: View {
         .overlay { RoundedRectangle(cornerRadius: Radius.field).strokeBorder(.separator, lineWidth: 0.5).allowsHitTesting(false) }
         .shadow(color: .black.opacity(0.14), radius: 14, y: 5)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Skills")
+        .accessibilityLabel("Suggestions")
     }
 
     private struct Row: View {
-        let command: ChatCommand
+        let suggestion: ChatSuggestion
         let isSelected: Bool
         let pick: () -> Void
         @State private var hovering = false
@@ -117,12 +161,12 @@ struct SkillList: View {
         var body: some View {
             Button(action: pick) {
                 HStack(spacing: 10) {
-                    Image(systemName: command.builtin ? "terminal" : "wand.and.stars")
+                    Image(systemName: suggestion.symbol)
                         .font(.system(size: 12))
                         .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
                         .frame(width: 16)
-                    Text(command.title).fontWeight(.medium).lineLimit(1).fixedSize()
-                    Text(command.description).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    Text(suggestion.title).fontWeight(.medium).lineLimit(1).fixedSize()
+                    Text(suggestion.detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
                 }
                 .font(.callout)
@@ -134,9 +178,9 @@ struct SkillList: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
-            .help("/\(command.name)\n\(command.description)")
-            .accessibilityLabel(command.title)
-            .accessibilityHint(command.description)
+            .help(suggestion.help)
+            .accessibilityLabel(suggestion.title)
+            .accessibilityHint(suggestion.detail)
         }
     }
 }

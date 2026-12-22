@@ -109,6 +109,8 @@ public final class Conversation: Identifiable {
     var extraInstructions: String?
     /// Extra Claude Code permission rules (automation runs).
     var extraAllowedTools: [String] = []
+    /// Files and folders you attached here: Claude reads them without asking.
+    @ObservationIgnored var attached: [String] = []
     /// Set while the conversation works on a long task: its process starts with the
     /// task's instructions and the task_finished tool.
     public var taskGoal: String?

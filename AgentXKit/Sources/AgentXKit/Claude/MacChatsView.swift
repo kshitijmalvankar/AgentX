@@ -134,6 +134,7 @@ private struct MacChatList: View {
 private struct MacChatHome: View {
     @Environment(AppModel.self) private var model
     @State private var draft = ""
+    @State private var attachments: [Attachment] = []
     /// Set while the draft holds text carried over from claude.ai.
     @State private var carriedTaint: String?
     @State private var chooser = ChatChooser()
@@ -164,7 +165,8 @@ private struct MacChatHome: View {
                 }
                 .frame(maxWidth: 640)
             }
-            Composer(text: $draft, isWorking: false, recipient: engine.name, skills: SkillSource(folder: AssistantWorkspace.path), send: ask, stop: {}) {
+            Composer(text: $draft, isWorking: false, recipient: engine.name, skills: SkillSource(folder: AssistantWorkspace.path),
+                     attachments: $attachments, takesAttachments: engine == .claude || attachments.isEmpty, send: ask, stop: {}) {
                 if isChoosing {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
@@ -198,11 +200,13 @@ private struct MacChatHome: View {
         .task(id: model.chatGPT.setup) { await model.chatGPT.refreshIfNeeded() }
         .onChange(of: draft) { chooser.textChanged(draft, in: model.chatSituation) }
         .onChange(of: model.chatSituation) { chooser.textChanged(draft, in: model.chatSituation) }
+        .onChange(of: attachments) { if !attachments.isEmpty, engine != .claude { chooser.pick(.claude, byClick: false) } }
         .onChange(of: model.macHandoff) { takeHandoff() }
     }
 
     private func ask(_ text: String) {
-        // A skill is Claude's, whoever is picked.
+        // Files, pictures and skills are Claude's, whoever is picked.
+        if !attachments.isEmpty { return send(text) }
         if let name = text.split(separator: " ").first, model.skills.commands(in: AssistantWorkspace.path).contains(where: { "/" + $0.name == name }) {
             return send(text)
         }
@@ -218,9 +222,10 @@ private struct MacChatHome: View {
     /// `plan` nil: Claude, with your usual model.
     private func send(_ text: String, plan: ChatPlan? = nil) {
         let engine = plan?.engine ?? .claude
-        let taint = engine == .claude ? carriedTaint : nil
+        let taint = engine == .claude ? carriedTaint : nil, attached = attachments
         carriedTaint = nil
-        Task { await model.askAssistant(text, engine: engine, plan: plan, taint: taint) }
+        attachments = []
+        Task { await model.askAssistant(text, engine: engine, plan: plan, taint: taint, attachments: attached) }
     }
 
     private func takeHandoff() {

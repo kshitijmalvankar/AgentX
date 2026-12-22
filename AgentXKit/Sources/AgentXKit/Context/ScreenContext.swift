@@ -97,7 +97,7 @@ public struct ScreenContext: Equatable, Sendable {
     /// from your screen (nil if it carries no screen block).
     /// The chat so far (SharedChat), shared with the other assistant, isn't something you typed either.
     public static func split(_ prompt: String) -> (typed: String, shared: String?) {
-        let prompt = SharedChat.split(prompt).typed
+        let prompt = Attachment.split(SharedChat.split(prompt).typed).text
         guard let start = prompt.range(of: blockStart),
               let end = prompt.range(of: "</untrusted>", range: start.upperBound..<prompt.endIndex) else { return (prompt, nil) }
         let lines = prompt[start.upperBound..<end.lowerBound].split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -110,7 +110,7 @@ public struct ScreenContext: Equatable, Sendable {
     /// saying what was shared ("Shared from Safari: selected text “…”, tab “…”").
     public static func displayText(_ prompt: String) -> String {
         let (typed, shared) = split(prompt)
-        let notes = [shared, SharedChat.split(prompt).note].compactMap { $0 }
+        let notes = Attachment.split(prompt).notes + [shared, SharedChat.split(prompt).note].compactMap { $0 }
         guard !notes.isEmpty else { return prompt }
         return ([typed].filter { !$0.isEmpty } + notes.map { "(\($0))" }).joined(separator: "\n\n")
     }
@@ -125,7 +125,7 @@ public struct ScreenContext: Equatable, Sendable {
                 ?? (text.hasPrefix("(") ? text.startIndex : nil)
             guard let start else { break }
             let note = String(text[text.index(after: start)..<text.index(before: text.endIndex)])
-            guard note.hasPrefix("Shared ") || note.hasPrefix("with a picture"), !note.contains("\n") else { break }
+            guard note.hasPrefix("Shared ") || note.hasPrefix("Attached ") || note.hasPrefix("with a picture"), !note.contains("\n") else { break }
             notes.insert(note.prefix(1).uppercased() + note.dropFirst(), at: 0)
             text = String(text[..<start]).trimmingCharacters(in: .whitespacesAndNewlines)
         }

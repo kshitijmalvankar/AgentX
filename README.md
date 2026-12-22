@@ -146,6 +146,12 @@ Type `/` in a chat or session, or click the wand under the message field, and pi
 
 It's read again each time you open it, so a new skill is there right away. Skills are Claude's: ChatGPT can't run them.
 
+### Files and pictures
+
+Drop files, folders or pictures on a chat, paste them with ⌘V, or click the paperclip. Claude reads what you attach without asking, wherever it is on your Mac, and nothing next to it. In a chat on this Mac, a file from outside your projects or a picture counts as outside content, so Claude asks before anything that could send data out. Attachments go to Claude, not to ChatGPT.
+
+In a session, type `@` to find a file or folder of the project by name. Git's own list is used, so files the project ignores stay out.
+
 ### Models
 
 The menu under the message field has the model, how hard it thinks, and Ultracode for sessions. The newest of each kind come first and older ones are under **Older Models**. "(default)" marks the one Anthropic recommends for your plan, which a new chat gets unless you or your Claude Code settings name another. A chat you continue keeps the model it had.

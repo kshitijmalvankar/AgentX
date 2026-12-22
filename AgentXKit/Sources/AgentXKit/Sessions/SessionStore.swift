@@ -403,14 +403,15 @@ public final class SessionStore {
 
     /// Start a brand-new coding session in `cwd`.
     @discardableResult
-    public func startNew(cwd: String, prompt: String, model: String?, mode: PermissionModeOption) async -> Conversation {
-        let c = Conversation(id: "new-\(UUID().uuidString)", sessionId: nil, cwd: cwd, title: String(prompt.prefix(80)))
+    func startNew(cwd: String, prompt: String, model: String?, mode: PermissionModeOption, attachments: [Attachment] = []) async -> Conversation {
+        let title = prompt.isEmpty ? attachments.first?.name ?? "" : prompt
+        let c = Conversation(id: "new-\(UUID().uuidString)", sessionId: nil, cwd: cwd, title: String(title.prefix(80)))
         c.model = model
         c.permissionMode = mode
         c.historyLoaded = true
         conversations[c.id] = c
         selectedKey = c.id
-        await send(prompt, in: c)
+        await send(prompt, in: c, attachments: attachments)
         return c
     }
 
@@ -472,10 +473,10 @@ public final class SessionStore {
     /// having read untrusted content (e.g. text carried over from claude.ai).
     @discardableResult
     func startAssistant(prompt: String, engine: ChatEngine = .claude, plan: ChatPlan? = nil, setup: ChatLevel.Setup = .init(),
-                        taint: String? = nil, images: [JSONValue] = []) async -> Conversation {
+                        taint: String? = nil, images: [JSONValue] = [], attachments: [Attachment] = []) async -> Conversation {
         AssistantWorkspace.prepare()
         let typed = ScreenContext.split(prompt).typed
-        let title = typed.isEmpty ? ScreenContext.displayText(prompt) : typed
+        let title = !typed.isEmpty ? typed : attachments.first?.name ?? ScreenContext.displayText(prompt)
         let c = Conversation(id: "new-\(UUID().uuidString)", kind: .assistant, engine: engine, sessionId: nil,
                              cwd: AssistantWorkspace.path, title: String(title.prefix(80)))
         c.taint = taint
@@ -486,7 +487,7 @@ public final class SessionStore {
         c.historyLoaded = true
         conversations[c.id] = c
         assistantSelectedKey = c.id
-        await send(prompt, in: c, images: images, taint: taint)
+        await send(prompt, in: c, images: images, attachments: attachments, taint: taint)
         return c
     }
 
@@ -504,17 +505,22 @@ public final class SessionStore {
     /// decides what that is: for ChatGPT it's what you saw on screen. Returns
     /// false if the other one couldn't take over: nothing has changed then.
     @discardableResult
-    public func send(_ text: String, in c: Conversation, images: [JSONValue] = [], taint: String? = nil) async -> Bool {
-        await send(text, in: c, to: nil, sharing: nil, images: images, taint: taint)
+    func send(_ text: String, in c: Conversation, images: [JSONValue] = [], attachments: [Attachment] = [], taint: String? = nil) async -> Bool {
+        await send(text, in: c, to: nil, sharing: nil, images: images, attachments: attachments, taint: taint)
     }
 
     @discardableResult
-    func send(_ text: String, in c: Conversation, to engine: ChatEngine?, sharing shared: SharedChat?, images: [JSONValue] = [], taint: String? = nil) async -> Bool {
-        await c.inTurn { await self.sendNow(text, in: c, to: engine, sharing: shared, images: images, taint: taint) }
+    func send(_ text: String, in c: Conversation, to engine: ChatEngine?, sharing shared: SharedChat?, images: [JSONValue] = [],
+              attachments: [Attachment] = [], taint: String? = nil) async -> Bool {
+        await c.inTurn { await self.sendNow(text, in: c, to: engine, sharing: shared, images: images + attachments.images, attachments: attachments, taint: taint) }
     }
 
-    private func sendNow(_ text: String, in c: Conversation, to engine: ChatEngine?, sharing shared: SharedChat?, images: [JSONValue], taint: String?) async -> Bool {
-        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func sendNow(_ text: String, in c: Conversation, to engine: ChatEngine?, sharing shared: SharedChat?, images: [JSONValue],
+                         attachments: [Attachment], taint: String?) async -> Bool {
+        let typed = Attachment.prompt(text.trimmingCharacters(in: .whitespacesAndNewlines), with: attachments)
+        // A picture from anywhere can hold text for Claude to act on. (Files are judged by where they are, in agent-core.)
+        let taint = taint ?? (c.kind == .assistant && attachments.contains { $0.picture != nil } ? "a picture you attached" : nil)
+        for path in attachments.paths where !c.attached.contains(path) { c.attached.append(path) }
         guard !typed.isEmpty else { return true }
         let before = c.engine, switches = engine.map { $0 != before } ?? false, wasLive = c.isLive
         c.error = nil
@@ -547,12 +553,13 @@ public final class SessionStore {
             await reloadHistory(c)
         }
         let isFollowUp = c.items.contains(where: \.isYours)
-        let prompt = c.addLocalPrompt(images.isEmpty ? text : text + "\n\n(with a picture of the window)")
+        let prompt = c.addLocalPrompt(images.isEmpty || !attachments.isEmpty ? text : text + "\n\n(with a picture of the window)")
         if isFollowUp { await beforeFollowUp?(c, typed) }
         do {
             if let handle = c.liveHandle {
                 try await client.call("session.send", ["handle": .string(handle), "text": .string(text),
-                                                       "images": .array(images), "taint": .optional(taint)])
+                                                       "images": .array(images), "attached": .array(attachments.paths.map(JSONValue.string)),
+                                                       "taint": .optional(taint)])
                 c.liveState = .running
             } else {
                 c.liveState = .starting
@@ -599,6 +606,7 @@ public final class SessionStore {
             "cwd": .string(c.cwd),
             "prompt": .string(text),
             "images": .array(images),
+            "attached": .array(c.attached.map(JSONValue.string)),
             "resume": .optional(c.claudeId),
             "chatgpt": .optional(c.claudeId == nil ? c.chatGPTId : nil),
             "model": .optional(c.model),

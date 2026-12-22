@@ -37,6 +37,7 @@ import {
   type PostToolUseFailureHookInput,
 } from "@anthropic-ai/claude-agent-sdk";
 import { AsyncQueue } from "./asyncQueue.ts";
+import { readsAttached } from "./attachments.ts";
 import { codexService } from "./codex.ts";
 import { inOneList, inOrder, linkToClaude, listChats, readChat, type Row } from "./codexChats.ts";
 import { CodexSession } from "./codexSession.ts";
@@ -142,6 +143,8 @@ type StartParams = {
   taint?: string;
   /** Pictures sent with the first prompt. */
   images?: ImageInput[];
+  /** Files and folders you attached to this chat: Claude reads those without asking. */
+  attached?: string[];
   /** A long task: Claude works to the end and calls task_finished (the app sends "keep going" between turns). */
   task?: TaskParams;
 };
@@ -171,6 +174,7 @@ class LiveSession {
   readonly policy: SessionPolicy | undefined;
   /** tool_use_id → why the policy asked, for the approval card. */
   private readonly askReasons = new Map<string, string>();
+  private readonly attached: string[] = [];
 
   constructor(params: StartParams) {
     this.params = params;
@@ -225,6 +229,16 @@ class LiveSession {
       },
     });
     void this.pump();
+    this.attach(params.attached);
+  }
+
+  /** You attached these. Claude may read exactly them; what's in one from outside your projects counts as outside content. */
+  attach(paths: string[] = []): void {
+    for (const file_path of paths) {
+      if (typeof file_path !== "string" || this.attached.includes(file_path)) continue;
+      this.attached.push(file_path);
+      this.markTainted(this.policy?.untrustedSource("Read", { file_path }) ?? "");
+    }
   }
 
   /**
@@ -451,6 +465,7 @@ class LiveSession {
     if (!policyReason && this.policy?.isTrusted(toolName)) {
       return { behavior: "allow", decisionClassification: "user_permanent" };
     }
+    if (!policyReason && readsAttached(toolName, input, this.attached)) return { behavior: "allow", updatedInput: input };
     let recentRiskyActions = 0;
     if (this.policy) {
       const over = this.policy.noteRiskyAction();
@@ -721,13 +736,14 @@ export function registerSessionHandlers(): void {
     return { handle: s.handle, sessionId: s.sessionId };
   });
 
-  handle("session.send", (p: { handle: string; text: string; images?: ImageInput[]; taint?: string }) => {
+  handle("session.send", (p: { handle: string; text: string; images?: ImageInput[]; attached?: string[] | null; taint?: string }) => {
     const s = getAny(p.handle);
     if (s instanceof CodexSession) {
       if (p.images?.length) throw new Error("Pictures can't be sent to ChatGPT from AgentX yet.");
       return s.send(p.text);
     }
     if (p.taint) s.markTainted(p.taint);
+    s.attach(p.attached ?? []);
     s.send(p.text, p.images ?? []);
   });
   handle("session.isStale", async (p: { handle: string }) => ({ stale: liveChatGPT.has(p.handle) ? false : await getLive(p.handle).isStale() }));

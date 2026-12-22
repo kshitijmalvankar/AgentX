@@ -182,6 +182,8 @@ public struct TranscriptBuilder: Sendable {
             return
         }
 
+        // A message that names its pictures shows them by name.
+        let named = role == "user" && (content.array ?? []).contains { $0["text"]?.string.map { !Attachment.split($0).notes.isEmpty } ?? false }
         for (i, block) in (content.array ?? []).enumerated() {
             let id = "\(uuid)-\(i)"
             switch block["type"]?.string {
@@ -203,6 +205,7 @@ public struct TranscriptBuilder: Sendable {
             case "picture":
                 if let path = block["path"]?.string { append(.picture(path: path, description: block["description"]?.string ?? ""), id: id) }
             case "image":
+                if named { continue }
                 append(role == "assistant" ? .assistant(Self.picture) : .user(Self.picture), id: id)
             default:
                 break
