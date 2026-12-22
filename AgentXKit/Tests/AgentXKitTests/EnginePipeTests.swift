@@ -27,13 +27,13 @@ struct EnginePipeTests {
         #expect(ContinuousClock.now - start < .seconds(2))
     }
 
-    @Test func messagesArriveInOrderAndABigOneDoesntHoldUpTheCaller() async throws {
+    /// Nobody reads until everything is written, and a pipe holds only 64 KB: a write that waited
+    /// for the reader would never come back. (No stopwatch: that measures how busy the Mac is.)
+    @Test(.timeLimit(.minutes(1))) func messagesArriveInOrderAndABigOneDoesntHoldUpTheCaller() async throws {
         let pipe = Pipe(), writer = PipeWriter(pipe.fileHandleForWriting)
-        let start = ContinuousClock.now
         writer.write(["n": 0, "picture": .string(String(repeating: "x", count: 6_000_000))])
         for n in 1..<50 { writer.write(["n": .number(Double(n))]) }
         writer.close()
-        #expect(ContinuousClock.now - start < .milliseconds(200), "nobody is reading yet, and it came back")
         let received = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
         let numbers = try received.split(separator: 0x0A).map { try JSONValue.parse(Data($0))["n"]?.int }
         #expect(numbers == Array(0..<50))
