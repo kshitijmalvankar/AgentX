@@ -56,7 +56,7 @@ struct SummedUpChatTests {
             try message(#"{"type":"user","uuid":"c2","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"}}"#),
             try message(#"{"type":"user","uuid":"u9","message":{"role":"user","content":"go on"}}"#),
         ]
-        c.replaceHistory([summary] + rest)
+        c.loadHistory([summary] + rest)   // how opening a chat reads it
         #expect(c.items.map(\.kind) == [.notice(TranscriptBuilder.summedUp, isError: false), .user("go on")])
         #expect(c.startsWithSummary == "s1")
         #expect(c.loadedIDs == ["s1", "c1", "c2", "u9"])
@@ -68,7 +68,12 @@ struct SummedUpChatTests {
         c.replaceHistory([summary] + rest)
         #expect(c.earlier.count == 1)
         #expect(c.startsWithSummary == nil)
+        c.appendHistory([try message(#"{"type":"user","uuid":"u10","message":{"role":"user","content":"more"}}"#)])
+        #expect(c.loadedIDs.last == "u10")
+        // Closed and opened again: the button is back.
         c.unload()
-        #expect(c.earlier.isEmpty)
+        #expect(c.earlier.isEmpty && c.startsWithSummary == nil)
+        c.loadHistory([summary] + rest)
+        #expect(c.startsWithSummary == "s1")
     }
 }

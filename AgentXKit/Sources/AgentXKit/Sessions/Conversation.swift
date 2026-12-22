@@ -279,12 +279,23 @@ public final class Conversation: Identifiable {
         for item in transcript.items { builder.appendExisting(item) }
         hasLiveItems = !transcript.items.isEmpty
         transcript = builder
+        noteSummary(in: messages)
         rememberHistory(messages, count: messages.count)
         historyLoaded = true
         noteSharedText()
     }
 
-    /// Append messages that follow what's already loaded from disk.
+    /// Whether what was loaded starts with a summary, so there's more before it.
+    private func noteSummary(in messages: [JSONValue]) {
+        let summary = chatGPTId == nil ? messages.first.flatMap { TranscriptBuilder.isSummary($0) ? $0["uuid"]?.string : nil } : nil
+        // The same part read again keeps what you opened.
+        if summary == nil || summary != loadedIDs.first {
+            earlier = []
+            startsWithSummary = summary
+        }
+        loadedIDs = messages.compactMap { $0["uuid"]?.string }
+    }
+
     /// What came before the summary, and whether there's more.
     func showEarlier(_ messages: [JSONValue], more: Bool) {
         var builder = TranscriptBuilder()
@@ -293,8 +304,10 @@ public final class Conversation: Identifiable {
         if !more { startsWithSummary = nil }
     }
 
+    /// Append messages that follow what's already loaded from disk.
     func appendHistory(_ messages: [JSONValue]) {
         guard !messages.isEmpty else { return }
+        loadedIDs += messages.compactMap { $0["uuid"]?.string }
         for m in messages { transcript.add(m) }
         rememberHistory(messages, count: historyCount + messages.count)
     }
@@ -314,6 +327,7 @@ public final class Conversation: Identifiable {
         transcript = TranscriptBuilder()
         earlier = []
         startsWithSummary = nil
+        loadedIDs = []
         historyLoaded = false
         historyCount = 0
         lastHistoryUUID = nil
@@ -325,12 +339,7 @@ public final class Conversation: Identifiable {
         var builder = TranscriptBuilder()
         for m in messages { builder.add(m) }
         transcript = builder
-        let summary = chatGPTId == nil ? messages.first.flatMap { TranscriptBuilder.isSummary($0) ? $0["uuid"]?.string : nil } : nil
-        if summary == nil || summary != loadedIDs.first {
-            earlier = []
-            startsWithSummary = summary
-        }
-        loadedIDs = messages.compactMap { $0["uuid"]?.string }
+        noteSummary(in: messages)
         clearDraft()
         hasLiveItems = false
         historyCount = 0
