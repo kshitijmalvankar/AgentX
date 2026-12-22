@@ -15,8 +15,9 @@ struct DashboardView: View {
 
                 section("Work") {
                     CardGrid {
-                        PullRequestsCard().arrives(delay: 0.04)
-                        AgentsCard().arrives(delay: 0.06)
+                        // With nothing in them they'd only repeat the pills above.
+                        if hasPullRequestNews { PullRequestsCard().arrives(delay: 0.04) }
+                        if isAnythingRunning { AgentsCard().arrives(delay: 0.06) }
                         RecentSessionsCard().arrives(delay: 0.08)
                         WorkInProgressCard().arrives(delay: 0.10)
                     }
@@ -49,6 +50,19 @@ struct DashboardView: View {
             model.github.refreshIfStale()
         }
         .navigationTitle("Dashboard")
+    }
+
+    private var hasPullRequestNews: Bool {
+        if let prs = model.github.pullRequests { return !prs.toReview.isEmpty || !prs.mine.isEmpty }
+        // Not connected yet: it says how. While loading, it stays away, so the page doesn't jump.
+        return switch model.github.state {
+        case .needsCLI, .needsSignIn, .failed: true
+        default: false
+        }
+    }
+
+    private var isAnythingRunning: Bool {
+        !model.sessions.liveConversations.isEmpty || !model.sessions.approvals.isEmpty || !model.tasks.shown().isEmpty
     }
 
     private var header: some View {
@@ -219,9 +233,6 @@ private struct PullRequestsCard: View {
             Button("GitHub") { model.sidebar = .github }.buttonStyle(.link)
         } content: {
             if let prs = store.pullRequests {
-                if prs.toReview.isEmpty && prs.mine.isEmpty {
-                    EmptyNote(text: "No open pull requests, and nothing to review.")
-                }
                 if !prs.toReview.isEmpty {
                     group("Review requested") {
                         ForEach(prs.toReview.prefix(4)) { pr in
@@ -249,7 +260,6 @@ private struct PullRequestsCard: View {
                 }
             }
         }
-        .frame(minHeight: 150)
     }
 
     @ViewBuilder private func group<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
@@ -301,9 +311,6 @@ private struct AgentsCard: View {
         GlassCard("Agents", symbol: "bolt.fill", tint: .green) {
             Text(live.isEmpty ? "" : "\(live.count) open").font(.caption).foregroundStyle(.secondary)
         } content: {
-            if live.isEmpty && approvals.isEmpty && tasks.isEmpty {
-                EmptyNote(text: "Nothing running. Start one with New Session.", symbol: "moon.zzz")
-            }
             ForEach(approvals) { approval in
                 HStack(spacing: 8) {
                     Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
@@ -342,7 +349,6 @@ private struct AgentsCard: View {
                 }
             }
         }
-        .frame(minHeight: 150)
     }
 }
 
@@ -367,7 +373,6 @@ private struct RecentSessionsCard: View {
                 }
             }
         }
-        .frame(minHeight: 150)
     }
 }
 
@@ -400,7 +405,6 @@ private struct WorkInProgressCard: View {
                 .help("Start a coding session in \((item.clone.path as NSString).abbreviatingWithTildeInPath)")
             }
         }
-        .frame(minHeight: 150)
     }
 }
 
@@ -447,7 +451,6 @@ private struct PlanCard: View {
                 }
             }
         }
-        .frame(minHeight: 150)
     }
 
     private func ring(_ window: UsageWindow) -> some View {
@@ -492,7 +495,6 @@ private struct VitalsCard: View {
                 EmptyNote(text: "Reading your Mac's vitals…", symbol: "hourglass")
             }
         }
-        .frame(minHeight: 150)
         .onAppear { model.system.beginWatching() }
         .onDisappear { model.system.endWatching() }
     }
