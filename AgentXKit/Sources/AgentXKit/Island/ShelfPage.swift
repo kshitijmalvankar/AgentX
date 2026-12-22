@@ -14,16 +14,16 @@ struct ShelfPage: View {
                     DropTile(symbol: "tray.and.arrow.down.fill", title: "Keep here", detail: "Until you drag it out") { island.keep($0) }
                     DropTile(symbol: "sparkle", title: "Ask Claude", detail: "Starts a chat with it") { island.askClaude(about: $0) }
                 }
-                .frame(height: 118)
+                .frame(height: 132)
             } else {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 16) {
                     if shelf.items.isEmpty {
-                        EmptyPage(symbol: "tray", title: "Nothing on the shelf", detail: "Drag files up here to keep them at hand, then drag them out where you need them.")
+                        EmptyPage(symbol: "tray.full.fill", light: .files, title: "Nothing on the shelf", detail: "Drag files up here to keep them at hand, then drag them out where you need them.")
                     } else {
                         tiles
                         buttons
                     }
-                    if let problem = shelf.problem { Text(problem).font(.system(size: 11.5)).foregroundStyle(.orange) }
+                    if let problem = shelf.problem { Text(problem).font(.system(size: 12)).foregroundStyle(IslandLight.claude.first) }
                 }
                 // A drop anywhere on the page counts, also one that came too fast for the tiles above.
                 .overlay { DropArea(isTarget: .constant(false), types: Shelf.types, accepts: { !($0 is ShelfDrag) }) { island.keep($0) } }
@@ -51,17 +51,17 @@ struct ShelfPage: View {
         }
         .scrollIndicators(.never)
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: 98)
+        .frame(height: 112)
     }
 
     private var buttons: some View {
         HStack(spacing: 8) {
             if shelf.items.count > 1 {
                 Label("Drag All \(shelf.items.count)", systemImage: "square.stack.3d.up.fill")
-                    .font(.system(size: 12, weight: .medium))
-                    .padding(.horizontal, 11)
-                    .frame(height: 27)
-                    .background(.white.opacity(0.11), in: .capsule)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .padding(.horizontal, 13)
+                    .frame(height: 32)
+                    .frosted(.capsule)
                     .overlay { DragHandle(drag: { drag(shelf.items, from: $0, $1) }, open: {}, menu: { [] }) }
                     .help("Drag this to move or copy all of them at once")
             }
@@ -100,16 +100,17 @@ private struct DropTile: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 22, weight: .semibold)).frame(height: 28)
+            Image(systemName: symbol).font(.system(size: 26, weight: .semibold)).frame(height: 34)
+                .foregroundStyle(isTarget ? AnyShapeStyle(.white) : AnyShapeStyle(IslandLight.files.gradient))
                 .scaleEffect(isTarget ? 1.15 : 1)
-            Text(title).font(.system(size: 13, weight: .semibold))
-            Text(detail).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55))
+            Text(title).font(.system(size: 15, weight: .bold))
+            Text(detail).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.68))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.white.opacity(isTarget ? 0.2 : 0.07), in: .rect(cornerRadius: 18, style: .continuous))
+        .background(isTarget ? AnyShapeStyle(IslandLight.files.gradient.opacity(0.7)) : AnyShapeStyle(.white.opacity(0.1)), in: .rect(cornerRadius: 24, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(.white.opacity(isTarget ? 0.9 : 0.3), style: .init(lineWidth: 1.5, dash: [6, 5]))
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(.white.opacity(isTarget ? 0.9 : 0.35), style: .init(lineWidth: 1.5, dash: [7, 6]))
         }
         .overlay { DropArea(isTarget: $isTarget, types: Shelf.types, drop: drop) }
         .animation(Motion.quick, value: isTarget)
@@ -134,15 +135,15 @@ private struct ShelfTile: View {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path)).resizable().aspectRatio(contentMode: .fit)
                 }
             }
-            .frame(width: 58, height: 52)
+            .frame(width: 66, height: 60)
             Text(item.isThere ? item.name : "Not found")
-                .font(.system(size: 10.5)).lineLimit(2).truncationMode(.middle).multilineTextAlignment(.center)
-                .frame(width: 80, height: 27, alignment: .top)
+                .font(.system(size: 11.5, weight: .medium)).lineLimit(2).truncationMode(.middle).multilineTextAlignment(.center)
+                .frame(width: 88, height: 30, alignment: .top)
         }
-        .padding(.top, 6)
-        .frame(width: 90, height: 98, alignment: .top)
+        .padding(.top, 9)
+        .frame(width: 100, height: 112, alignment: .top)
         .opacity(item.isThere ? 1 : 0.4)
-        .background(.white.opacity(isHovered ? 0.14 : 0.06), in: .rect(cornerRadius: 14, style: .continuous))
+        .frosted(.rect(cornerRadius: 20, style: .continuous), isBright: isHovered)
         .overlay { DragHandle(drag: drag, open: open, menu: menu) }
         .overlay(alignment: .topTrailing) {
             if isHovered {
@@ -152,7 +153,7 @@ private struct ShelfTile: View {
                     .font(.system(size: 14))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.white, .black.opacity(0.6))
-                    .padding(4)
+                    .padding(6)
             }
         }
         .onHover { isHovered = $0 }
@@ -168,7 +169,7 @@ private struct ShelfTile: View {
     }
 
     private nonisolated static func thumbnail(of url: URL) async -> NSImage? {
-        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 58, height: 52), scale: 2, representationTypes: .thumbnail)
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 66, height: 60), scale: 2, representationTypes: .thumbnail)
         return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
     }
 }

@@ -557,11 +557,11 @@ struct ClaudeQuestion: Identifiable, Equatable {
 }
 
 private struct QuestionBackground: ViewModifier {
-    let isOnIsland: Bool
+    @Environment(\.isOnIsland) private var isOnIsland
 
     func body(content: Content) -> some View {
         if isOnIsland {
-            content.font(.system(size: 12.5)).padding(12).background(.purple.opacity(0.22), in: .rect(cornerRadius: 16, style: .continuous))
+            content.font(.system(size: 13)).padding(16).frosted(.rect(cornerRadius: 22, style: .continuous))
         } else {
             content.padding(14).glassEffect(.regular.tint(.purple.opacity(0.12)), in: .agentCard)
         }
@@ -571,11 +571,12 @@ private struct QuestionBackground: ViewModifier {
 /// Claude's questions as a card you answer, not a permission to allow.
 struct QuestionCard: View {
     let approval: ApprovalRequest
-    /// Smaller, and without glass, on the island's black.
-    var isOnIsland = false
     let answer: (ApprovalAnswer) -> Void
+    @Environment(\.isOnIsland) private var isOnIsland
     @State private var picks: [String: [String]] = [:]
     @State private var other: [String: String] = [:]
+
+    private var accent: Color { isOnIsland ? IslandLight.claude.first : .accentColor }
 
     private var questions: [ClaudeQuestion] { ClaudeQuestion.all(in: approval.input) }
 
@@ -594,7 +595,7 @@ struct QuestionCard: View {
                     HStack(spacing: 6) {
                         if !q.header.isEmpty {
                             Text(q.header).font(.caption.weight(.semibold)).padding(.horizontal, 7).padding(.vertical, 2)
-                                .background(.tint.opacity(0.15), in: .capsule)
+                                .background(isOnIsland ? AnyShapeStyle(accent.opacity(0.3)) : AnyShapeStyle(.tint.opacity(0.15)), in: .capsule)
                         }
                         Text(q.question).fontWeight(.medium)
                     }
@@ -602,8 +603,12 @@ struct QuestionCard: View {
                     ForEach(q.options, id: \.label) { option in
                         optionRow(option, in: q)
                     }
-                    TextField("Other…", text: Binding(get: { other[q.question] ?? "" }, set: { other[q.question] = $0 }))
-                        .textFieldStyle(.roundedBorder)
+                    let field = TextField("Other…", text: Binding(get: { other[q.question] ?? "" }, set: { other[q.question] = $0 }))
+                    if isOnIsland {
+                        field.textFieldStyle(.plain).padding(.horizontal, 13).frame(height: 32).frosted(.capsule)
+                    } else {
+                        field.textFieldStyle(.roundedBorder)
+                    }
                 }
             }
             HStack {
@@ -616,7 +621,7 @@ struct QuestionCard: View {
                     .disabled(!complete)
             }
         }
-        .modifier(QuestionBackground(isOnIsland: isOnIsland))
+        .modifier(QuestionBackground())
     }
 
     private func optionRow(_ option: ClaudeQuestion.Option, in q: ClaudeQuestion) -> some View {
@@ -632,7 +637,7 @@ struct QuestionCard: View {
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: q.multiSelect ? (chosen ? "checkmark.square.fill" : "square") : (chosen ? "largecircle.fill.circle" : "circle"))
-                    .foregroundStyle(chosen ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(chosen ? accent : Color.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(option.label).fontWeight(.medium)
                     if !option.description.isEmpty {
@@ -642,7 +647,7 @@ struct QuestionCard: View {
                 Spacer(minLength: 0)
             }
             .padding(8)
-            .background(chosen ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.06), in: .rect(cornerRadius: Radius.inset))
+            .background(chosen ? accent.opacity(isOnIsland ? 0.28 : 0.12) : Color.secondary.opacity(isOnIsland ? 0.12 : 0.06), in: .rect(cornerRadius: Radius.inset))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

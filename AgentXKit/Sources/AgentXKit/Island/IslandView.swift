@@ -1,16 +1,15 @@
 import SwiftUI
 
-/// The island: black around the camera, growing into what it has to say.
+/// The island: black around the camera, growing into what it has to say, lit by it from below.
 struct IslandView: View {
     let island: Island
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var space
 
     private var geometry: IslandGeometry { island.geometry }
     private var isOpen: Bool { island.phase == .open }
 
     static func noticeSize(_ geometry: IslandGeometry) -> CGSize {
-        CGSize(width: max(360, geometry.notch.width + 150), height: geometry.notch.height + 54)
+        CGSize(width: max(360, geometry.notch.width + 150), height: geometry.notch.height + 62)
     }
 
     private var size: CGSize {
@@ -23,9 +22,9 @@ struct IslandView: View {
 
     private var shape: IslandShape {
         switch island.phase {
-        case .closed: IslandShape(top: 5, bottom: 10)
-        case .notice: IslandShape(top: 8, bottom: 24)
-        case .open: IslandShape(top: 12, bottom: 30)
+        case .closed: IslandShape(top: 5, bottom: island.glance == nil ? 10 : 13)
+        case .notice: IslandShape(top: 8, bottom: 28)
+        case .open: IslandShape(top: 12, bottom: 36)
         }
     }
 
@@ -54,6 +53,7 @@ struct IslandView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
+        .environment(\.isOnIsland, true)
         .tint(.white)
     }
 
@@ -61,13 +61,38 @@ struct IslandView: View {
         // Black while it's small, whatever you chose: it's one with the camera then.
         if island.isFitting, island.phase == .closed {
             shape.fill(.orange)   // to see it next to the camera
-        } else if island.settings.look == .glass, isOpen {
-            Color.clear.glassEffect(.regular.tint(.black.opacity(0.6)), in: shape)
-                .transition(.opacity)
         } else {
-            shape.fill(.black)
-                .shadow(color: .black.opacity(island.phase == .closed ? 0 : 0.45), radius: 18, y: 8)
+            let light = island.settings.style == .black ? nil : island.light, isClosed = island.phase == .closed
+            ZStack {
+                if island.settings.style == .glass, isOpen {
+                    Color.clear.glassEffect(.regular.tint(.black.opacity(0.6)), in: shape)
+                        .transition(.opacity)
+                } else {
+                    shape.fill(.black)
+                        .shadow(color: .black.opacity(isClosed ? 0 : 0.4), radius: 14, y: 6)
+                        .shadow(color: outerLight(light), radius: isClosed ? 6 : 24, y: isClosed ? 1 : 12)
+                }
+                if !isClosed {
+                    if let light {
+                        // As wide as the open island from the start: only the outline around it grows.
+                        IslandGlow(light: light)
+                            .frame(width: isOpen ? island.settings.size.width : size.width)
+                            .frame(width: size.width, height: size.height)
+                            .clipShape(shape)
+                            .id(light)
+                            .transition(.opacity.animation(.easeInOut(duration: 0.35)))
+                    }
+                    shape.stroke(LinearGradient(colors: [.clear, .clear, .white.opacity(0.2)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.35), value: light)
         }
+    }
+
+    private func outerLight(_ light: IslandLight?) -> Color {
+        guard let light else { return .clear }
+        return island.phase == .closed ? light.first.opacity(island.settings.glowsWhenClosed ? 0.6 : 0) : light.first.opacity(0.32 * light.strength)
     }
 
     @ViewBuilder private var content: some View {
@@ -118,25 +143,29 @@ private struct ClosedIsland: View {
     @ViewBuilder private func left(_ side: IslandGlance.Left) -> some View {
         switch side {
         case .cover: CoverArt(playing: island.nowPlaying, size: 22, radius: 6)
-        case .claude: Image(systemName: "sparkle").font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange.gradient)
-        case .meeting: Image(systemName: "calendar").font(.system(size: 13, weight: .semibold)).foregroundStyle(.cyan)
-        case .files: Image(systemName: "tray.full.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
-        case .hand: Image(systemName: "hand.raised.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
+        case .claude: symbol("sparkle", .claude)
+        case .meeting: symbol("calendar", .calendar)
+        case .files: symbol("tray.full.fill", .files)
+        case .hand: symbol("hand.raised.fill", .claude)
         }
+    }
+
+    private func symbol(_ name: String, _ light: IslandLight) -> some View {
+        Image(systemName: name).font(.system(size: 13, weight: .bold)).foregroundStyle(light.first)
+    }
+
+    private func number(_ text: String, _ light: IslandLight) -> some View {
+        Text(text).font(.system(size: 12.5, weight: .bold, design: .rounded)).monospacedDigit().contentTransition(.numericText()).foregroundStyle(light.first)
     }
 
     @ViewBuilder private func right(_ side: IslandGlance.Right) -> some View {
         switch side {
-        case .bars: SoundBars(color: island.nowPlaying.tint).frame(width: 17, height: 14)
+        case .bars: SoundBars(color: island.nowPlaying.light.first).frame(width: 17, height: 14)
         case .working(let progress):
-            ActivityRing(style: progress.map { .progress($0) } ?? .turning, color: .orange, lineWidth: 2.5).frame(width: 16, height: 16)
-        case .count(let count):
-            Text("\(count)").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(.orange)
-        case .minutes(let minutes):
-            Text(minutes == 0 ? "Now" : "\(minutes)m").font(.system(size: 12, weight: .bold, design: .rounded)).monospacedDigit()
-                .contentTransition(.numericText()).foregroundStyle(.cyan)
-        case .files(let count):
-            Text("\(count)").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.75))
+            ActivityRing(style: progress.map { .progress($0) } ?? .turning, color: IslandLight.claude.first, lineWidth: 2.6).frame(width: 16, height: 16)
+        case .count(let count): number("\(count)", .claude)
+        case .minutes(let minutes): number(minutes == 0 ? "Now" : "\(minutes)m", .calendar)
+        case .files(let count): number("\(count)", .files)
         }
     }
 
@@ -218,21 +247,19 @@ private struct NoticeView: View {
     let join: (Meeting) -> Void
 
     var body: some View {
-        HStack(spacing: 11) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(tint)
+        HStack(spacing: 12) {
+            LightMark(symbol: symbol, light: Island.light(of: notice.kind), size: 36)
                 .symbolEffect(.bounce, options: .nonRepeating, value: notice.id)
             VStack(alignment: .leading, spacing: 1) {
-                Text(notice.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(notice.detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                Text(notice.title).font(.system(size: 14.5, weight: .bold)).lineLimit(1)
+                Text(notice.detail).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
             }
             Spacer(minLength: 0)
             if let meeting = notice.meeting, let call = meeting.call { JoinButton(call: call) { join(meeting) } }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 4)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 22)
+        .padding(.top, 6)
+        .padding(.bottom, 18)
         .foregroundStyle(.white)
         .accessibilityElement(children: notice.meeting == nil ? .combine : .contain)
         .accessibilityAddTraits(.isButton)
@@ -241,19 +268,27 @@ private struct NoticeView: View {
     private var symbol: String {
         switch notice.kind {
         case .needsYou: "hand.raised.fill"
-        case .done: "checkmark.circle.fill"
-        case .failed: "exclamationmark.triangle.fill"
+        case .done: "checkmark"
+        case .failed: "exclamationmark"
         case .meeting: "calendar"
         }
     }
+}
 
-    private var tint: Color {
-        switch notice.kind {
-        case .needsYou: .orange
-        case .done: .green
-        case .failed: .red
-        case .meeting: .cyan
-        }
+/// A symbol on a round light: what this is about.
+struct LightMark: View {
+    let symbol: String
+    let light: IslandLight
+    var size: CGFloat = 40
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.4, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(light.gradient, in: .circle)
+            .shadow(color: light.first.opacity(0.5), radius: size * 0.2)
+            .accessibilityHidden(true)
     }
 }
 
@@ -263,6 +298,7 @@ private struct OpenIsland: View {
     let island: Island
     @Environment(\.openSettings) private var openSettings
     @Environment(AppModel.self) private var model
+    @Namespace private var space
 
     var body: some View {
         VStack(spacing: 0) {
@@ -291,16 +327,16 @@ private struct OpenIsland: View {
                 case .controls: ControlsPage(island: island)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 10)
-            .padding(.bottom, 20)
+            .padding(.horizontal, 24)
+            .padding(.top, 14)
+            .padding(.bottom, 24)
         }
         .foregroundStyle(.white)
     }
 
     private func pageButton(_ page: IslandPage) -> some View {
-        BarButton(symbol: page.symbol, label: page.title, isOn: island.page == page, badge: badge(page)) {
-            withAnimation(Motion.quick) { island.page = page }
+        BarButton(symbol: page.symbol, label: page.title, light: island.page == page ? island.light(of: page).first : nil, space: space, badge: badge(page)) {
+            withAnimation(Motion.arrive) { island.page = page }
         }
     }
 
@@ -313,11 +349,13 @@ private struct OpenIsland: View {
     }
 }
 
-/// A small round button beside the camera.
+/// A small button beside the camera. The page you're on is lit, with a dot under it.
 private struct BarButton: View {
     let symbol: String
     let label: String
-    var isOn = false
+    /// Set for the page you're on.
+    var light: Color?
+    var space: Namespace.ID?
     var badge = false
     let action: () -> Void
     @State private var isHovered = false
@@ -325,12 +363,16 @@ private struct BarButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 32, height: 24)
-                .background(.white.opacity(isOn ? 0.18 : isHovered ? 0.1 : 0), in: .capsule)
-                .foregroundStyle(.white.opacity(isOn || isHovered ? 1 : 0.55))
+                .font(.system(size: 12.5, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(light ?? .white.opacity(isHovered ? 1 : 0.5))
+                .frame(width: 32, height: 26)
+                .background(.white.opacity(isHovered && light == nil ? 0.1 : 0), in: .capsule)
+                .overlay(alignment: .bottom) {
+                    if let light, let space { Circle().fill(light).frame(width: 3.5, height: 3.5).offset(y: 1).matchedGeometryEffect(id: "dot", in: space) }
+                }
                 .overlay(alignment: .topTrailing) {
-                    if badge { Circle().fill(.orange).frame(width: 7, height: 7).offset(x: -4, y: 2) }
+                    if badge { Circle().fill(IslandLight.claude.first).frame(width: 7, height: 7).offset(x: -4, y: 2) }
                 }
                 .contentShape(.capsule)
         }
@@ -338,17 +380,17 @@ private struct BarButton: View {
         .onHover { hovering in withAnimation(Motion.quick) { isHovered = hovering } }
         .help(label)
         .accessibilityLabel(label)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityAddTraits(light == nil ? [] : .isSelected)
     }
 }
 
-/// A slider like Control Center's: a filled capsule with its symbol inside.
+/// A slider like Control Center's: a filled capsule with its symbol inside, in the page's light.
 struct IslandSlider: View {
     let label: String
     let symbol: String
     let value: Double
-    var tint = Color.white
-    var height: CGFloat = 30
+    var light = IslandLight.sound
+    var height: CGFloat = 44
     /// A click on the symbol (mute).
     var symbolAction: (() -> Void)?
     let changed: (Double) -> Void
@@ -358,12 +400,13 @@ struct IslandSlider: View {
         GeometryReader { area in
             let shown = dragged ?? value
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.13))
-                Capsule().fill(tint.opacity(0.92))
+                Color.clear.frosted(.capsule)
+                Capsule().fill(LinearGradient(colors: [light.first, light.second], startPoint: .leading, endPoint: .trailing))
                     .frame(width: height + (area.size.width - height) * min(1, max(0, shown)))
                 Image(systemName: symbol)
-                    .font(.system(size: height * 0.42, weight: .semibold))
-                    .foregroundStyle(.black.opacity(0.7))
+                    .font(.system(size: height * 0.36, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .foregroundStyle(.white)
                     .frame(width: height, height: height)
                     .contentShape(.circle)
             }

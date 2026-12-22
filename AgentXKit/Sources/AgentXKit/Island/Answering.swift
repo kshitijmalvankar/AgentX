@@ -46,36 +46,34 @@ struct FinishedCard: View {
     private var isExpanded: Bool { island.answering == work.id }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Image(systemName: work.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(work.isError ? .red : .green)
-                    .frame(width: 20)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(work.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    if !isExpanded {
-                        Text(IslandNotice.firstLine(of: work.text) ?? "Done").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: isExpanded ? .top : .center, spacing: 13) {
+                LightMark(symbol: work.isError ? "exclamationmark" : "checkmark", light: work.isError ? .failed : .claude, size: isExpanded ? 40 : 28)
+                    .frame(width: 40)
+                VStack(alignment: .leading, spacing: isExpanded ? 4 : 1) {
+                    Text(work.title).font(.system(size: isExpanded ? 18 : 14, weight: isExpanded ? .bold : .semibold)).lineLimit(1)
+                    if isExpanded {
+                        ScrollView {
+                            MarkdownText(text: work.text, size: 13.5)
+                                .foregroundStyle(.white.opacity(0.85))
+                                .onGeometryChange(for: CGFloat.self, of: \.size.height) { textHeight = $0 }
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(height: min(textHeight, 170))
+                    } else {
+                        Text(IslandNotice.firstLine(of: work.text) ?? "Done").font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
-                SmallButton(symbol: "arrow.up.forward.app", label: "Open in AgentX") { island.leave { $0.openSession(work.id) } }
-                SmallButton(symbol: "xmark", label: "Dismiss") { withAnimation(Motion.quick) { island.dismiss(work.id) } }
+                HStack(spacing: 2) {
+                    SmallButton(symbol: "arrow.up.forward.app", label: "Open in AgentX") { island.leave { $0.openSession(work.id) } }
+                    SmallButton(symbol: "xmark", label: "Dismiss") { withAnimation(Motion.quick) { island.dismiss(work.id) } }
+                }
             }
             .contentShape(.rect)
             .onTapGesture { withAnimation(Motion.quick) { island.answering = isExpanded ? nil : work.id } }
-            if isExpanded {
-                ScrollView {
-                    MarkdownText(text: work.text, size: 12.5)
-                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { textHeight = $0 }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(textHeight, 150))
-                AnswerField(island: island, key: work.id, name: name)
-            }
+            if isExpanded { AnswerField(island: island, key: work.id, name: name) }
         }
-        .padding(12)
-        .background(.white.opacity(0.08), in: .rect(cornerRadius: 16, style: .continuous))
     }
 
     private var name: String { model.conversation(work.id)?.engine.name ?? "Claude" }
@@ -110,22 +108,22 @@ private struct AnswerField: View {
                             .onExitCommand { island.close() }
                     }
                 }
-                .font(.system(size: 13))
-                .padding(.leading, 12)
-                .padding(.vertical, 7)
+                .font(.system(size: 14))
+                .padding(.leading, 18)
+                .padding(.vertical, 12)
                 .contentShape(.rect)
                 .onTapGesture(perform: type)
                 SmallButton(symbol: isListening ? "stop.fill" : "mic.fill", label: isListening ? "Stop listening" : "Say your answer", tint: isListening ? .red : .white) {
                     Task { await island.toggleListening(for: key) }
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, 7)
                 SmallButton(symbol: "arrow.up", label: "Send", isStrong: !isEmpty, action: send)
                     .disabled(isEmpty)
-                    .padding(.vertical, 3)
-                    .padding(.trailing, 4)
+                    .padding(.vertical, 7)
+                    .padding(.trailing, 7)
             }
-            .background(.white.opacity(isTyping || isListening ? 0.16 : 0.1), in: .rect(cornerRadius: 15, style: .continuous))
-            if let problem = island.answerProblem[key] { Text(problem).font(.system(size: 11.5)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            .frosted(.rect(cornerRadius: 21, style: .continuous), isBright: isTyping || isListening)
+            if let problem = island.answerProblem[key] { Text(problem).font(.system(size: 12)).foregroundStyle(IslandLight.claude.first).fixedSize(horizontal: false, vertical: true) }
         }
         .onChange(of: isTyping) { if isTyping { island.takeKeyboard() } }
     }
@@ -151,11 +149,11 @@ private struct SmallButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: 12, weight: .bold))
                 .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(isStrong ? .black : tint.opacity(isEnabled ? (isHovered ? 1 : 0.7) : 0.3))
-                .frame(width: 24, height: 24)
-                .background(.white.opacity(isStrong ? 0.95 : isHovered && isEnabled ? 0.18 : 0), in: .circle)
+                .frame(width: 28, height: 28)
+                .background(.white.opacity(isStrong ? 1 : isHovered && isEnabled ? 0.18 : 0), in: .circle)
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)

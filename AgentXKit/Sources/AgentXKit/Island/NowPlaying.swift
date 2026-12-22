@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import Observation
 import SwiftUI
 
@@ -45,8 +44,8 @@ final class NowPlaying {
 
     private(set) var track: Track?
     private(set) var cover: NSImage?
-    /// The cover's main colour, light enough for a dark background.
-    private(set) var tint = Color.white
+    /// The cover's main colours.
+    private(set) var light = IslandLight.music
     /// Why it can't say what's playing.
     private(set) var problem: String?
 
@@ -168,32 +167,18 @@ final class NowPlaying {
                             measuredAt: now, rate: message.rate ?? 1, isPlaying: message.playing ?? false, app: message.app ?? ""))
     }
 
-    private func receive(_ line: String) {
+    func receive(_ line: String) {
         switch Self.parse(line) {
         case .track(let new):
-            if new.id != track?.id { (cover, tint) = (nil, .white) }
+            if new.id != track?.id { (cover, light) = (nil, .music) }
             track = new
-        case .nothing: (track, cover, tint) = (nil, nil, .white)
+        case .nothing: (track, cover, light) = (nil, nil, .music)
         case .cover(let data, let id):
             guard id == track?.id, let image = NSImage(data: data) else { return }
             cover = image
-            tint = Self.mainColor(of: data) ?? .white
+            light = IslandLight(cover: data) ?? .music
         case .problem(let why): problem = why
         case nil: break
         }
-    }
-
-    /// A picture's average colour, brightened until it reads on black.
-    nonisolated static func mainColor(of data: Data) -> Color? {
-        guard let image = CIImage(data: data), !image.extent.isEmpty,
-              let filter = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: image, kCIInputExtentKey: CIVector(cgRect: image.extent)]),
-              let average = filter.outputImage else { return nil }
-        var pixel = [UInt8](repeating: 0, count: 4)
-        CIContext(options: [.workingColorSpace: NSNull()]).render(average, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
-        let color = NSColor(srgbRed: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
-        var (hue, saturation, brightness, alpha) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
-        color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        // An average is duller than the picture looks.
-        return Color(hue: hue, saturation: min(0.75, saturation * 1.35), brightness: max(0.82, brightness))
     }
 }

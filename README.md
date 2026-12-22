@@ -100,6 +100,8 @@ The bubbles, the rings and the opening are moved by macOS itself (Core Animation
 
 A small island sits around the camera at the top of your screen, over every app. **Point at it and it opens**; move away and it closes. While all is quiet you only see the camera. When something is going on it shows a little on each side of it: the cover and moving bars for music, a ring for Claude at work, an orange hand when something needs you, the minutes until your next meeting. When Claude finishes or needs you while you're in another app, or a meeting is about to start, it grows for a moment to say so.
 
+Each page glows in its own light from below: music in its cover's colours, Claude warm, your calendar green, files violet, sound blue. The top stays black, so it's still one with the camera. While something's going on, a faint edge of that light shows around it when it's closed too.
+
 Claude counts wherever it works on this Mac: in AgentX, in the Claude app, in a terminal or in an editor. A click on something that runs in another app opens that app.
 
 | Page | What's on it |
@@ -116,9 +118,9 @@ Claude counts wherever it works on this Mac: in AgentX, in the Claude app, in a 
 
 **Your next meeting.** Press **Show My Calendar** once and macOS asks whether AgentX may read it. The countdown starts 10 minutes before (or 5, 15, 30, 60, or never). **Join** appears for links to Zoom, Google Meet, Teams, Webex, FaceTime, Slack huddles, Whereby, Jitsi, GoTo and Chime.
 
-**Each app's sound.** Drag an app's slider to make only that app quieter, or use the button next to it to choose where it plays: Chrome on your Bluetooth headphones, say, while Safari stays on the speakers. Any output macOS lists works, wired headphones too, and AgentX remembers it for the next time. If that output isn't connected, the app plays wherever the Mac does. The first change makes macOS ask whether AgentX may record system audio, because taking an app's sound is how its volume can change. AgentX only passes the sound on, and keeps nothing. If AgentX quits, every app plays as it did before.
+**Each app's sound.** The ring around an app is its volume. Drag up on it for louder, down for quieter, or click it to mute only that app. The small button on the ring chooses where it plays: Chrome on your Bluetooth headphones, say, while Safari stays on the speakers. Any output macOS lists works, wired headphones too, and AgentX remembers it for the next time. If that output isn't connected, the app plays wherever the Mac does. The first change makes macOS ask whether AgentX may record system audio, because taking an app's sound is how its volume can change. AgentX only passes the sound on, and keeps nothing. If AgentX quits, every app plays as it did before.
 
-**Settings → Island** changes nearly everything: which pages and controls there are and their order, hover or click, how long it waits, what shows while it's closed, black or glass, three sizes, which display, and full-screen apps. macOS gives the camera's size only roughly, so you can also add a little height and width until the island fits yours exactly. On a display without a camera it hangs from the top edge, and hides while it has nothing to show.
+**Settings → Island** changes nearly everything: which pages and controls there are and their order, hover or click, how long it waits, what shows while it's closed, how it looks (Glow, plain Black, or Glass you can see through), three sizes, which display, and full-screen apps. macOS gives the camera's size only roughly, so you can also add a little height and width until the island fits yours exactly. On a display without a camera it hangs from the top edge, and hides while it has nothing to show.
 
 Use one island and one volume mixer at a time. If another app (such as Vorssaint) also has them, turn its island and its app volumes off: two islands cover each other, and two mixers can double the sound. AgentX Dev hides its island while the installed AgentX shows one.
 
@@ -492,3 +494,4 @@ scripts/eval.sh chats              # how well Chats picks who answers and how st
 - [x] M14: the model matches the question, AgentX learns from what you change, and ChatGPT takes over when Claude's limit runs out
 - [x] M15: a home screen of floating bubbles, and an island around the camera with what's playing, Claude, brightness and each app's sound
 - [x] M16: in the island, answer Claude, keep files at hand, and join your next meeting
+- [x] M17: a new look for the island, with each page in its own light

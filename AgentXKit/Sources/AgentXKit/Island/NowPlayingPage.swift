@@ -44,49 +44,52 @@ enum AppIcons {
 struct NowPlayingPage: View {
     let island: Island
     private var playing: NowPlaying { island.nowPlaying }
+    private var light: IslandLight { playing.light }
 
     var body: some View {
         if let track = playing.track {
-            HStack(spacing: 18) {
+            HStack(spacing: 22) {
                 Button { openPlayer(track) } label: {
-                    CoverArt(playing: playing, size: 112, radius: 16)
-                        .shadow(color: playing.tint.opacity(0.35), radius: 16)
-                        .scaleEffect(track.isPlaying ? 1 : 0.94)
+                    CoverArt(playing: playing, size: 128, radius: 22)
+                        .shadow(color: light.first.opacity(0.5 * light.strength), radius: 20, y: 5)
+                        .scaleEffect(track.isPlaying ? 1 : 0.93)
                         .animation(Motion.settle, value: track.isPlaying)
                 }
                 .buttonStyle(.plain)
                 .help("Open \(AppIcons.name(track.app) ?? "the player")")
                 .accessibilityLabel("Open \(AppIcons.name(track.app) ?? "the player")")
 
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .top, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(track.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                            Text(track.artist.isEmpty ? AppIcons.name(track.app) ?? " " : track.artist)
-                                .font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        SoundBars(color: playing.tint, isMoving: track.isPlaying).frame(width: 20, height: 16).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 0) {
+                    TrackTitle(title: track.title)
+                    Text(track.artist.isEmpty ? AppIcons.name(track.app) ?? " " : track.artist)
+                        .font(.system(size: 14)).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
+                    TrackPosition(track: track, light: light) { playing.send(.seek($0)) }
+                        .padding(.top, 9)
+                    HStack(spacing: 8) {
+                        PlayerButton(symbol: "backward.fill", label: "Previous") { playing.send(.previous) }
+                        PlayerButton(symbol: track.isPlaying ? "pause.fill" : "play.fill", label: track.isPlaying ? "Pause" : "Play", isMain: true) { playing.send(.toggle) }
+                        PlayerButton(symbol: "forward.fill", label: "Next") { playing.send(.next) }
+                        Spacer(minLength: 8)
+                        output(track)
                     }
-                    TrackPosition(track: track, tint: playing.tint) { playing.send(.seek($0)) }
-                    HStack(spacing: 26) {
-                        PlayerButton(symbol: "backward.fill", label: "Previous", size: 17) { playing.send(.previous) }
-                        PlayerButton(symbol: track.isPlaying ? "pause.fill" : "play.fill", label: track.isPlaying ? "Pause" : "Play", size: 25) { playing.send(.toggle) }
-                        PlayerButton(symbol: "forward.fill", label: "Next", size: 17) { playing.send(.next) }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .overlay(alignment: .trailing) { outputMenu(track) }
+                    .padding(.leading, -8)   // the symbol lines up with the title, not its button's edge
+                    .padding(.top, 3)
                 }
             }
         } else {
-            EmptyPage(symbol: "music.note", title: "Nothing playing", detail: playing.problem ?? "Play something in any app and it shows up here.")
+            EmptyPage(symbol: "music.note", light: .music, title: "Nothing playing", detail: playing.problem ?? "Play something in any app and it shows up here.")
         }
     }
 
     /// Where this app's sound goes, when Sound and Display is on.
-    @ViewBuilder private func outputMenu(_ track: NowPlaying.Track) -> some View {
+    @ViewBuilder private func output(_ track: NowPlaying.Track) -> some View {
         if let app = island.sound.apps.first(where: { $0.id == track.app }), island.sound.outputs.count > 1 {
-            OutputMenu(sound: island.sound, app: app)
+            ViewThatFits(in: .horizontal) {
+                OutputMenu(sound: island.sound, app: app, look: .named)
+                OutputMenu(sound: island.sound, app: app, look: .symbol)
+            }
+        } else {
+            SoundBars(color: light.first, isMoving: track.isPlaying).frame(width: 22, height: 17).padding(.trailing, 2)
         }
     }
 
@@ -97,10 +100,24 @@ struct NowPlayingPage: View {
     }
 }
 
+/// Big when it fits on a line; a video's long title gets two smaller ones.
+private struct TrackTitle: View {
+    let title: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(title).font(.system(size: 22, weight: .bold)).lineLimit(1)
+            Text(title).font(.system(size: 18, weight: .bold)).lineLimit(1)
+            Text(title).font(.system(size: 15, weight: .bold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 1)
+    }
+}
+
 /// How far along it is. Drag it to go somewhere else.
 private struct TrackPosition: View {
     let track: NowPlaying.Track
-    let tint: Color
+    let light: IslandLight
     let seek: (Double) -> Void
     @State private var dragged: Double?
 
@@ -112,10 +129,10 @@ private struct TrackPosition: View {
                 VStack(spacing: 4) {
                     GeometryReader { area in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.16))
-                            Capsule().fill(tint).frame(width: max(5, area.size.width * min(1, now / track.duration)))
+                            Capsule().fill(.white.opacity(0.18))
+                            Capsule().fill(LinearGradient(colors: [light.first, .white], startPoint: .leading, endPoint: .trailing)).frame(width: max(7, area.size.width * min(1, now / track.duration)))
                         }
-                        .frame(height: dragged == nil ? 5 : 8)
+                        .frame(height: dragged == nil ? 7 : 11)
                         .frame(maxHeight: .infinity)
                         .contentShape(.rect)
                         .gesture(DragGesture(minimumDistance: 0)
@@ -125,15 +142,15 @@ private struct TrackPosition: View {
                                 dragged = nil
                             })
                     }
-                    .frame(height: 12)
+                    .frame(height: 14)
                     .animation(Motion.quick, value: dragged == nil)
                     HStack {
                         Text(Self.clock(now))
                         Spacer()
                         Text("−" + Self.clock(track.duration - now))
                     }
-                    .font(.system(size: 10.5, weight: .medium)).monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.5))
+                    .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.62))
                 }
                 .accessibilityElement()
                 .accessibilityLabel("Position")
@@ -142,8 +159,8 @@ private struct TrackPosition: View {
             } else {
                 // Without a length the position is often wrong too, so say neither.
                 Text("Playing in \(AppIcons.name(track.app) ?? "another app")")
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.5))
-                    .padding(.vertical, 6)
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                    .padding(.vertical, 8)
             }
         }
     }
@@ -156,18 +173,21 @@ private struct TrackPosition: View {
 private struct PlayerButton: View {
     let symbol: String
     let label: String
-    let size: CGFloat
+    /// Play and pause: black on white, and bigger.
+    var isMain = false
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: size))
+                .font(.system(size: isMain ? 19 : 17))
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 40, height: 34)
-                .background(.white.opacity(isHovered ? 0.12 : 0), in: .rect(cornerRadius: 11, style: .continuous))
-                .contentShape(.rect)
+                .foregroundStyle(isMain ? .black : .white)
+                .frame(width: isMain ? 46 : 38, height: isMain ? 46 : 38)
+                .background(.white.opacity(isMain ? 1 : isHovered ? 0.15 : 0), in: .circle)
+                .scaleEffect(isMain && isHovered ? 1.06 : 1)
+                .contentShape(.circle)
         }
         .buttonStyle(.plain)
         .onHover { hovering in withAnimation(Motion.quick) { isHovered = hovering } }
@@ -179,19 +199,20 @@ private struct PlayerButton: View {
 /// A page with nothing on it.
 struct EmptyPage: View {
     let symbol: String
+    let light: IslandLight
     let title: String
     let detail: String
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 16) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.5))
-                .frame(width: 48, height: 48)
-                .background(.white.opacity(0.08), in: .rect(cornerRadius: 14, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 14, weight: .semibold))
-                Text(detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(light.gradient)
+                .frame(width: 54, height: 54)
+                .frosted(.circle)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 18, weight: .bold))
+                Text(detail).font(.system(size: 13)).foregroundStyle(.white.opacity(0.68)).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }

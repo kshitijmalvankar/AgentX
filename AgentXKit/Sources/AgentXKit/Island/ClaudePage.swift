@@ -5,6 +5,8 @@ struct ClaudePage: View {
     let island: Island
     @Environment(AppModel.self) private var model
     @State private var listHeight: CGFloat = 60
+    /// Room for the light around a symbol, which the list would cut off.
+    private static let glow: CGFloat = 12
 
     /// One line of the list.
     struct Work: Identifiable, Equatable {
@@ -41,19 +43,19 @@ struct ClaudePage: View {
 
     var body: some View {
         let approvals = model.sessions.approvals, finished = island.shownFinished(model), work = Self.work(tasks: model.tasks.active, conversations: model.sessions.liveOrStarting, elsewhere: model.sessions.externalWork)
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     ForEach(approvals) { approval in
                         if approval.isQuestion, island.settings.answersHere {
-                            QuestionCard(approval: approval, isOnIsland: true) { answer in
+                            QuestionCard(approval: approval) { answer in
                                 model.sessions.answer(approval, answer)
                                 island.doneTyping()
                             }
                         } else {
                             QuickApproval(approval: approval, open: { answer in island.leave { $0.openConversation(of: answer) } })
-                                .padding(12)
-                                .background(.orange.opacity(0.14), in: .rect(cornerRadius: 16, style: .continuous))
+                                .padding(14)
+                                .frosted(.rect(cornerRadius: 20, style: .continuous))
                         }
                     }
                     ForEach(finished) { FinishedCard(island: island, work: $0) }
@@ -68,31 +70,34 @@ struct ClaudePage: View {
                         }
                     }
                     if approvals.isEmpty, work.isEmpty, finished.isEmpty {
-                        EmptyPage(symbol: "sparkle", title: "All quiet", detail: "Claude isn't working on anything.")
+                        EmptyPage(symbol: "sparkle", light: .claude, title: "All quiet", detail: "Claude isn't working on anything.")
                     }
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { listHeight = $0 }
+                .padding(Self.glow)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(listHeight, 380))
+            .frame(height: min(listHeight, 380) + Self.glow * 2)
+            .padding(-Self.glow)
 
-            if let usage = model.usage.usage, !usage.windows.isEmpty {
-                HStack(spacing: 18) {
-                    ForEach(usage.windows.prefix(2)) { PlanBar(window: $0) }
+            HStack(spacing: 16) {
+                if let usage = model.usage.usage {
+                    ForEach(usage.windows.prefix(2)) { PlanRing(window: $0) }
                 }
-            }
-            HStack(spacing: 8) {
-                IslandButton("Ask", symbol: "sparkle") {
-                    island.close()
-                    LauncherController.shared.show()
-                }
-                IslandButton("New Chat", symbol: "bubble.left") { island.leave { $0.newChat() } }
-                IslandButton("New Session", symbol: "terminal") { island.leave { $0.showNewSession = true } }
                 Spacer(minLength: 0)
-                // It can only stop what runs in AgentX.
-                if work.contains(where: { $0.external == nil }) {
-                    IslandButton("Stop All", symbol: "stop.fill") { Task { await model.stopEverything(source: "the island") } }
+                HStack(spacing: 8) {
+                    // It can only stop what runs in AgentX.
+                    if work.contains(where: { $0.external == nil }) {
+                        RoundButton(symbol: "stop.fill", label: "Stop everything Claude is doing in AgentX") { Task { await model.stopEverything(source: "the island") } }
+                    }
+                    RoundButton(symbol: "terminal", label: "New session") { island.leave { $0.showNewSession = true } }
+                    RoundButton(symbol: "square.and.pencil", label: "New chat") { island.leave { $0.newChat() } }
+                    IslandButton("Ask", symbol: "sparkle") {
+                        island.close()
+                        LauncherController.shared.show()
+                    }
                 }
+                .layoutPriority(1)
             }
         }
     }
@@ -105,20 +110,20 @@ private struct WorkRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 12) {
+            HStack(spacing: 13) {
                 ActivityRing(style: item.isWaiting ? .glowing : item.progress.map { .progress($0) } ?? (item.isWorking ? .turning : .steady),
-                             color: item.isWorking || item.isWaiting ? .orange : .gray, lineWidth: 3)
-                    .frame(width: 20, height: 20)
+                             color: item.isWorking || item.isWaiting ? IslandLight.claude.first : .gray, lineWidth: 3.5)
+                    .frame(width: 26, height: 26)
+                    .frame(width: 40)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    Text(item.detail).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                    Text(item.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    Text(item.detail).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(isHovered ? 0.7 : 0.25))
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(isHovered ? 0.8 : 0.3)).padding(.trailing, 6)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(.white.opacity(isHovered ? 0.14 : 0.08), in: .rect(cornerRadius: 14, style: .continuous))
+            .padding(.vertical, 6)
+            .background(.white.opacity(isHovered ? 0.1 : 0), in: .rect(cornerRadius: 16, style: .continuous))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -127,29 +132,49 @@ private struct WorkRow: View {
     }
 }
 
-private struct PlanBar: View {
+/// One of your plan's limits as a small ring. When it's nearly used up it says when it starts over.
+private struct PlanRing: View {
     let window: UsageWindow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(window.label).foregroundStyle(.white.opacity(0.6))
-                Spacer()
-                Text(Format.percent(window.fraction)).monospacedDigit().fontWeight(.semibold)
+        let isNearlyUsed = window.fraction >= 0.8
+        HStack(spacing: 8) {
+            AnimatedRing(fraction: window.fraction, color: window.fraction >= 0.95 ? .red : isNearlyUsed ? IslandLight.claude.first : .white, lineWidth: 3.2)
+                .frame(width: 22, height: 22)
+                .padding(1.6)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(Format.percent(window.fraction)).font(.system(size: 13, weight: .bold)).monospacedDigit()
+                Text(isNearlyUsed ? window.resetLabel ?? name : name).font(.system(size: 11)).foregroundStyle(.white.opacity(0.62))
             }
-            .font(.system(size: 11.5))
             .lineLimit(1)
-            GeometryReader { area in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.14))
-                    Capsule().fill(window.fraction >= 0.95 ? .red : window.fraction >= 0.8 ? .orange : .white)
-                        .frame(width: max(5, area.size.width * min(1, window.fraction)))
-                }
-            }
-            .frame(height: 5)
-            Text(window.resetLabel ?? " ").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.4)).lineLimit(1)
         }
-        .accessibilityElement(children: .combine)
+        .help([window.label, window.resetLabel].compactMap(\.self).joined(separator: ", "))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(window.label): \(Format.percent(window.fraction)) used, \(window.resetLabel ?? "")")
+    }
+
+    private var name: String { window.label.replacingOccurrences(of: " limit", with: "") }
+}
+
+/// A round button with only a symbol.
+struct RoundButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .semibold))
+                .frame(width: 32, height: 32)
+                .frosted(.circle, isBright: isHovered)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in withAnimation(Motion.quick) { isHovered = hovering } }
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
@@ -166,10 +191,12 @@ struct IslandButton: View {
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: symbol)
-                .font(.system(size: 12, weight: .medium))
-                .padding(.horizontal, 11)
-                .frame(height: 27)
-                .background(.white.opacity(isHovered ? 0.2 : 0.11), in: .capsule)
+                .font(.system(size: 12.5, weight: .medium))
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 13)
+                .frame(height: 32)
+                .frosted(.capsule, isBright: isHovered)
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)

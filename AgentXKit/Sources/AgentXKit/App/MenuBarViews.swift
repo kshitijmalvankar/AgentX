@@ -185,11 +185,12 @@ struct QuickApproval: View {
     /// Show it in its session: a question to answer, or more than fits here.
     let open: (ApprovalRequest) -> Void
     @Environment(AppModel.self) private var model
+    @Environment(\.isOnIsland) private var isOnIsland
 
     var body: some View {
         let brief = ToolPresentation.brief(name: approval.toolName, input: approval.input, cwd: approval.cwd)
         VStack(alignment: .leading, spacing: 6) {
-            Text(approval.headline).font(.callout).lineLimit(2)
+            Text(approval.headline).font(isOnIsland ? .system(size: 16, weight: .bold) : .callout).lineLimit(2)
             if let brief, !brief.isEmpty {
                 Text(brief)
                     .font(.caption.monospaced())

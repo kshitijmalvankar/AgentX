@@ -80,9 +80,13 @@ struct IslandSettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Look") {
-                    Picker("Style", selection: $island.settings.look) {
-                        Text("Black").tag(IslandSettings.Look.black)
-                        Text("Glass").tag(IslandSettings.Look.glass)
+                    Picker("Style", selection: $island.settings.style) {
+                        Text("Glow").tag(IslandSettings.Style.glow)
+                        Text("Black").tag(IslandSettings.Style.black)
+                        Text("Glass").tag(IslandSettings.Style.glass)
+                    }
+                    if island.settings.style != .black {
+                        Toggle("A faint light around it while it's closed", isOn: $island.settings.glowsWhenClosed)
                     }
                     Picker("Size", selection: $island.settings.size) {
                         ForEach(IslandSettings.Size.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }

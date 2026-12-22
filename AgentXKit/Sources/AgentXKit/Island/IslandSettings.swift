@@ -30,7 +30,8 @@ enum IslandPage: String, Codable, CaseIterable, Identifiable, Sendable {
 
 /// How your island looks and behaves (Settings → Island).
 struct IslandSettings: Codable, Equatable, Sendable {
-    enum Look: String, Codable, CaseIterable, Sendable { case black, glass }
+    /// `glow`: each page in its own light. `black`: the same without it. `glass`: you see through it.
+    enum Style: String, Codable, CaseIterable, Sendable { case glow, black, glass }
     enum Size: String, Codable, CaseIterable, Sendable {
         case small, medium, large
         var width: CGFloat { switch self { case .small: 480; case .medium: 560; case .large: 640 } }
@@ -49,7 +50,9 @@ struct IslandSettings: Codable, Equatable, Sendable {
     var opensOnHover = true
     /// Seconds the pointer rests on it before it opens.
     var hoverDelay = 0.08
-    var look = Look.black
+    var style = Style.glow
+    /// A little of that light around it while it's closed.
+    var glowsWhenClosed = true
     var size = Size.medium
     var display = Display.builtIn
     var showsInFullScreen = false
@@ -91,7 +94,8 @@ struct IslandSettings: Codable, Equatable, Sendable {
         read(.hiddenControls, \.hiddenControls)
         read(.opensOnHover, \.opensOnHover)
         read(.hoverDelay, \.hoverDelay)
-        read(.look, \.look)
+        read(.style, \.style)
+        read(.glowsWhenClosed, \.glowsWhenClosed)
         read(.size, \.size)
         read(.display, \.display)
         read(.showsInFullScreen, \.showsInFullScreen)

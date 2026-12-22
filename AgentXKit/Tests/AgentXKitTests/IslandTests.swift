@@ -16,7 +16,7 @@ struct IslandSettingsTests {
         settings.hiddenPages = [.claude]
         settings.hiddenControls = [.keyboard]
         settings.opensOnHover = false
-        settings.look = .glass
+        settings.style = .glass
         settings.save(to: scratch.defaults)
         #expect(IslandSettings.load(from: scratch.defaults) == settings)
         #expect(settings.shownPages == [.controls, .nowPlaying, .shelf, .calendar])
@@ -40,7 +40,7 @@ struct IslandSettingsTests {
     func readsOtherVersions(json: String) throws {
         let settings = try JSONDecoder().decode(IslandSettings.self, from: Data(json.utf8))
         #expect(!settings.isOn)
-        #expect(settings.look == .black && settings.size == .medium)
+        #expect(settings.style == .glow && settings.size == .medium)
         #expect(settings.pages.count == IslandPage.allCases.count && Set(settings.pages) == Set(IslandPage.allCases))
     }
 

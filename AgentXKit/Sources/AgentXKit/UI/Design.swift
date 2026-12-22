@@ -26,12 +26,12 @@ extension Shape where Self == ConcentricRectangle {
 extension View {
     /// The one main action in a view (New Session, Send, Allow, Save): tinted glass capsule.
     func primaryButton() -> some View {
-        buttonStyle(.glassProminent).buttonBorderShape(.capsule)
+        modifier(ActionButton(isPrimary: true))
     }
 
     /// Every other action (Cancel, Deny, Run Now, suggestions): clear glass capsule.
     func secondaryButton() -> some View {
-        buttonStyle(.glass).buttonBorderShape(.capsule)
+        modifier(ActionButton(isPrimary: false))
     }
 
     /// A glass card surface in the shared card shape.
@@ -131,6 +131,21 @@ struct CardGrid: Layout {
             (start..<min(start + columns, subviews.count))
                 .map { subviews[$0].sizeThatFits(ProposedViewSize(width: column, height: nil)).height }
                 .max() ?? 0
+        }
+    }
+}
+
+private struct ActionButton: ViewModifier {
+    let isPrimary: Bool
+    @Environment(\.isOnIsland) private var isOnIsland
+
+    func body(content: Content) -> some View {
+        if isOnIsland {
+            content.buttonStyle(IslandActionStyle(isPrimary: isPrimary))
+        } else if isPrimary {
+            content.buttonStyle(.glassProminent).buttonBorderShape(.capsule)
+        } else {
+            content.buttonStyle(.glass).buttonBorderShape(.capsule)
         }
     }
 }
