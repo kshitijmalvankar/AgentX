@@ -48,6 +48,7 @@ public final class ClaudeWebController: NSObject {
         config.websiteDataStore = .default()  // persistent: sign in once
         config.applicationNameForUserAgent = "AgentX/0.1"
         config.preferences.isElementFullscreenEnabled = true
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false   // only when you click
         config.userContentController.addUserScript(WKUserScript(
             source: Self.hideCodeLinksScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -227,7 +228,7 @@ extension ClaudeWebController: WKNavigationDelegate {
         if action.targetFrame?.isMainFrame == false { return .allow }
         if let host = url.host, Self.isAllowedInApp(host) { return .allow }
         // Everything else (links inside chats, docs, ...) opens in your browser.
-        NSWorkspace.shared.open(url)
+        OutsideLink.open(url)
         return .cancel
     }
 
@@ -258,7 +259,7 @@ extension ClaudeWebController: WKUIDelegate {
             if Self.isCodePage(url) { AppModel.shared.sidebar = .sessions }
             else if let host = url.host, Self.isClaude(host) { webView.load(URLRequest(url: url)) }
             else if Self.isGoogleSignIn(url) { showGoogleSignInTip = true }
-            else { NSWorkspace.shared.open(url) }
+            else { OutsideLink.open(url) }
         }
         return nil
     }
@@ -298,6 +299,16 @@ extension ClaudeWebController: WKUIDelegate {
 }
 
 extension ClaudeWebController: WKDownloadDelegate {
+    /// Mark a file as downloaded, as browsers do, so macOS checks it before it first runs.
+    nonisolated static func markDownloaded(_ file: URL) {
+        var file = file
+        if (try? file.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties != nil { return }
+        var values = URLResourceValues()
+        values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
+                                       kLSQuarantineAgentNameKey as String: "AgentX"]
+        try? file.setResourceValues(values)
+    }
+
     /// Downloads (artifacts, exported files) go to ~/Downloads, without overwriting.
     public func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                          suggestedFilename: String) async -> URL? {
@@ -315,6 +326,8 @@ extension ClaudeWebController: WKDownloadDelegate {
     }
 
     public func downloadDidFinish(_ download: WKDownload) {
-        if let file = lastDownload { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        guard let file = lastDownload else { return }
+        Self.markDownloaded(file)
+        NSWorkspace.shared.activateFileViewerSelecting([file])
     }
 }

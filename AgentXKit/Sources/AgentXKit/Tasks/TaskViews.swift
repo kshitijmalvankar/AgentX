@@ -40,6 +40,7 @@ struct TaskBanner: View {
                 // The opening of Claude's summary: the whole of it is its last message below.
                 let opening = Self.firstParagraph(summary)
                 Text(Self.markdown(opening.isEmpty ? summary : opening))
+                    .outsideContent()
                     .textSelection(.enabled)
                     .lineLimit(3)
                     .padding(.top, 2)

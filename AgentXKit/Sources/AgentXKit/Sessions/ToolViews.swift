@@ -8,6 +8,7 @@ struct MarkdownText: View {
     var body: some View {
         Markdown(text)
             .markdownTheme(.agentX)
+            .outsideContent()
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
