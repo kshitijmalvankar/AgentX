@@ -126,7 +126,7 @@ struct TaskBanner: View {
         switch task.status {
         case .working: .blue
         case .needsYou, .waitingForPlan: .orange
-        case .paused, .stopped: .secondary
+        case .paused, .stopped: .gray
         case .finished(_, let blocked): blocked ? .orange : .green
         }
     }

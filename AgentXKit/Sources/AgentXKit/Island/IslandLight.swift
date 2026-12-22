@@ -2,7 +2,8 @@ import AppKit
 import ImageIO
 import SwiftUI
 
-/// The two colours the island glows in. Each page has its own, and what's playing brings its cover's.
+/// The two colours the island and the menu bar's panel glow in. Each page of the island has its own, and what's playing
+/// brings its cover's.
 struct IslandLight: Hashable {
     /// From the bottom left, and what's lit up on the page: a ring, the page's symbol.
     var first: Color
@@ -63,12 +64,15 @@ extension Island {
 /// Light from below. The top stays black, so the island is still one with the camera.
 /// Another light doesn't replace this one: its colours turn into the new ones.
 struct IslandGlow: View, Animatable {
+    /// In the menu bar's panel, which has nothing to be one with and is taller: the light is closer to its edge there.
+    private let isPanel: Bool
     private var first: Color.Resolved
     private var second: Color.Resolved
     private var strength: Double
 
-    init(light: IslandLight) {
+    init(light: IslandLight, isPanel: Bool = false) {
         let environment = EnvironmentValues()
+        self.isPanel = isPanel
         (first, second, strength) = (light.first.resolve(in: environment), light.second.resolve(in: environment), light.strength)
     }
 
@@ -80,17 +84,35 @@ struct IslandGlow: View, Animatable {
     var body: some View {
         let (first, second) = (Color(first), Color(second))
         ZStack {
-            RadialGradient(colors: [first.opacity(0.58 * strength), first.opacity(0.18 * strength), .clear], center: UnitPoint(x: 0.1, y: 1.1), startRadius: 0, endRadius: 400)
-            RadialGradient(colors: [second.opacity(0.5 * strength), second.opacity(0.15 * strength), .clear], center: UnitPoint(x: 0.95, y: 1.15), startRadius: 0, endRadius: 380)
-            LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.62))
+            RadialGradient(colors: [first.opacity(0.58 * strength), first.opacity(0.18 * strength), .clear], center: UnitPoint(x: 0.1, y: isPanel ? 1.02 : 1.1), startRadius: 0, endRadius: 400)
+            RadialGradient(colors: [second.opacity(0.5 * strength), second.opacity(0.15 * strength), .clear], center: UnitPoint(x: 0.95, y: isPanel ? 1.03 : 1.15), startRadius: 0, endRadius: 380)
+            if !isPanel { LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.62)) }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }
 
+/// A gauge in a page's two colours.
+struct LightRing: View {
+    let level: Double
+    let light: IslandLight
+    var lineWidth: CGFloat = 4
+    var isBright = false
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(.white.opacity(isBright ? 0.24 : 0.14), lineWidth: lineWidth)
+            Circle().trim(from: 0, to: level)
+                .stroke(AngularGradient(colors: [light.first, light.second], center: .center, startAngle: .zero, endAngle: .degrees(360 * max(0.05, level))),
+                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+    }
+}
+
 extension EnvironmentValues {
-    /// Set for everything in the island, so that what's shared with the app's windows takes on its look.
+    /// Set for everything in the island and in the menu bar's panel, so that what's shared with the app's windows takes on its look.
     @Entry var isOnIsland = false
 }
 

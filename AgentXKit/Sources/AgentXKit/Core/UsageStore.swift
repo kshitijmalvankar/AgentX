@@ -149,23 +149,19 @@ public final class UsageStore {
 /// Bars for each plan window: "5-hour limit 61% · resets 1:20".
 struct UsageMeter: View {
     let usage: PlanUsage
-    var compact = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 6 : 10) {
-            ForEach(compact ? Array(usage.windows.prefix(2)) : usage.windows) { window in
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(usage.windows) { window in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(window.label).foregroundStyle(.secondary)
                         Spacer()
                         Text(Format.percent(window.fraction)).monospacedDigit()
-                        if !compact, let reset = window.resetLabel { Text("· \(reset)").foregroundStyle(.secondary) }
+                        if let reset = window.resetLabel { Text("· \(reset)").foregroundStyle(.secondary) }
                     }
-                    .font(compact ? .caption : .callout)
-                    CapacityBar(fraction: window.fraction, height: compact ? 6 : 8)
-                    if compact, let reset = window.resetLabel {
-                        Text(reset).font(.caption2).foregroundStyle(.tertiary)
-                    }
+                    .font(.callout)
+                    CapacityBar(fraction: window.fraction, height: 8)
                 }
             }
             if let highest = usage.highest, highest >= 0.8 {

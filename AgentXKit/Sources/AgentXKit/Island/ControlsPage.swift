@@ -152,11 +152,7 @@ struct AppDial: View {
         let choice = sound.choice(for: app), level = choice.isMuted ? 0 : Double(choice.volume)
         VStack(spacing: 7) {
             ZStack {
-                Circle().stroke(.white.opacity(isHovered || start != nil ? 0.24 : 0.14), lineWidth: 4)
-                Circle().trim(from: 0, to: level)
-                    .stroke(AngularGradient(colors: [IslandLight.sound.first, IslandLight.sound.second], center: .center, startAngle: .zero, endAngle: .degrees(360 * max(0.05, level))),
-                            style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+                LightRing(level: level, light: .sound, isBright: isHovered || start != nil)
                 Group {
                     if let icon = AppIcons.icon(app.id) { Image(nsImage: icon).resizable() } else { Image(systemName: "app.fill").resizable() }
                 }

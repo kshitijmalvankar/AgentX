@@ -85,6 +85,8 @@ struct IslandSettingsView: View {
                         Text("Black").tag(IslandSettings.Style.black)
                         Text("Glass").tag(IslandSettings.Style.glass)
                     }
+                    Text("The panel in the menu bar has the same style and the same light.")
+                        .font(.caption).foregroundStyle(.secondary)
                     if island.settings.style != .black {
                         Toggle("A faint light around it while it's closed", isOn: $island.settings.glowsWhenClosed)
                     }

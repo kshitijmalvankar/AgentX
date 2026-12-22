@@ -100,7 +100,7 @@ The bubbles, the rings and the opening are moved by macOS itself (Core Animation
 
 A small island sits around the camera at the top of your screen, over every app. **Point at it and it opens**; move away and it closes. While all is quiet you only see the camera. When something is going on it shows a little on each side of it: the cover and moving bars for music, a ring for Claude at work, an orange hand when something needs you, the minutes until your next meeting. When Claude finishes or needs you while you're in another app, or a meeting is about to start, it grows for a moment to say so.
 
-Each page glows in its own light from below: music in its cover's colours, Claude warm, your calendar green, files violet, sound blue. The top stays black, so it's still one with the camera. While something's going on, a faint edge of that light shows around it when it's closed too.
+Each page glows in its own light from below: music in its cover's colours, Claude warm, your calendar green, files violet, sound blue. The top stays black, so it's still one with the camera. While something's going on, a faint edge of that light shows around it when it's closed too. The menu bar's panel has the same look and glows in whatever light the island has right now.
 
 Claude counts wherever it works on this Mac: in AgentX, in the Claude app, in a terminal or in an editor. A click on something that runs in another app opens that app.
 
@@ -428,6 +428,8 @@ The **GitHub** section and a dashboard card show your contribution calendar (the
 
 The System section reads the same kernel counters Activity Monitor uses: CPU ticks per core, VM statistics (memory used = app + wired + compressed), swap, memory pressure, IOKit battery data, interface byte counters and libproc per-process usage. It samples every 2 seconds, but only while the System section, the dashboard card or the menu bar is showing. **Ask Claude** starts a Claude Code session in your home folder with the current snapshot. Claude asks before running any command.
 
+The menu bar's panel has a small version of it: rings for CPU, memory, disk and battery, the network, and the three apps that use the most (click **CPU** or **Memory** to sort). An app counts with everything that's part of it, so all of a browser's tabs are one line. A ring turns red, with a word on why, when the battery is low, memory or the disk is nearly full, or the Mac runs hot.
+
 ### Keeping it light
 
 AgentX keeps idle costs low and gives memory back when it isn't needed:
@@ -495,3 +497,4 @@ scripts/eval.sh chats              # how well Chats picks who answers and how st
 - [x] M15: a home screen of floating bubbles, and an island around the camera with what's playing, Claude, brightness and each app's sound
 - [x] M16: in the island, answer Claude, keep files at hand, and join your next meeting
 - [x] M17: a new look for the island, with each page in its own light
+- [x] M18: a system monitor in the menu bar's panel, in the island's look
