@@ -260,13 +260,19 @@ export class CodexSession implements CodexListener {
     } else {
       const { subtype, message } = explain(turn.error ?? this.lastError);
       this.save({ type: "result", subtype, is_error: true, errors: [message] }, true);
-      this.queue = [];
+      this.dropQueue();
     }
     this.busy = false;
     const next = this.queue.shift();
     if (next !== undefined) return this.send(next);
     this.setState("idle");
     void sendUsage(this.service, this.out);
+  }
+
+  /** Messages that were waiting for their turn can't go any more: say so, rather than lose them without a word. */
+  private dropQueue(): void {
+    const count = this.queue.splice(0).length;
+    if (count) this.save({ type: "system", subtype: "notice", text: count === 1 ? "Your next message wasn't sent. Send it again." : `Your next ${count} messages weren't sent. Send them again.` }, true);
   }
 
   async interrupt(): Promise<void> {
@@ -299,6 +305,7 @@ export class CodexSession implements CodexListener {
     const partial = this.partial;
     this.partial = undefined;
     if (partial?.text.trim()) this.say([{ type: "text", text: partial.text }]);
+    this.dropQueue();
     this.setState("ended");
     this.onEnd(this);
     this.out("session.ended", { handle: this.handle, sessionId: this.sessionId, error });

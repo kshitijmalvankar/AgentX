@@ -143,6 +143,19 @@ test("stopping keeps what was written, and follow-ups wait their turn", async (t
   assert.deepEqual(replies.slice(1), ["You said: first", "You said: second"]);
 });
 
+test("messages waiting for a turn that fails aren't lost without a word", async (t) => {
+  for (const first of ["over the limit", "crash now"]) {
+    const { chat, next, messages, state } = setUp(t);
+    const s = chat();
+    const over = first === "crash now" ? next((m) => m.method === "session.ended") : state("idle");
+    s.send(first);
+    s.send("second");
+    s.send("third");
+    await over;
+    assert.ok(messages().some((m) => m.subtype === "notice" && /2 messages weren't sent/.test(m.text)), first);
+  }
+});
+
 test("stopping before ChatGPT has started sends nothing", async (t) => {
   const { chat, state, messages } = setUp(t);
   const s = chat();
