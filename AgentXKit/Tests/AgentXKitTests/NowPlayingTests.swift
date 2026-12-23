@@ -24,6 +24,28 @@ struct NowPlayingTests {
         }
     }
 
+    @Test("Next and previous do what the player accepts", arguments: [
+        ([], 0, 200, .track, .track, .next, .previous),                                       // it doesn't say
+        ([0, 1, 2, 4, 5, 24], 0, 200, .track, .track, .next, .previous),                      // a song
+        ([0, 1, 2, 17, 18, 24], 15, 200, .seconds(15), .seconds(15), .skip(15), .skip(-15)),  // a video in Safari
+        ([0, 1, 4], 0, 200, .track, .seconds(10), .next, .seek(20)),                          // the first in a website's list
+        ([0, 1, 2, 24], 0, 33, .seconds(10), .seconds(10), .seek(33), .seek(20)),             // it can only go to a position
+        ([0, 1, 2], 0, 0, .none, .none, nil, nil),                                            // live
+    ] as [(Set<Int>, Double, Double, NowPlaying.Step, NowPlaying.Step, NowPlaying.Command?, NowPlaying.Command?)])
+    func stepsAsThePlayerCan(accepts: Set<Int>, skip: Double, duration: Double, on: NowPlaying.Step, back: NowPlaying.Step, next: NowPlaying.Command?, previous: NowPlaying.Command?) {
+        let now = Date()
+        let track = NowPlaying.Track(id: "1", title: "Song", artist: "", album: "", duration: duration, elapsed: 30, measuredAt: now, rate: 1, isPlaying: true, app: "", accepts: accepts, skip: skip)
+        #expect(track.step(forward: true) == on && track.step(forward: false) == back)
+        #expect(track.command(forward: true, at: now) == next && track.command(forward: false, at: now) == previous)
+    }
+
+    @Test func readsWhatThePlayerAccepts() throws {
+        guard case .track(let track) = NowPlaying.parse(line.replacingOccurrences(of: #""rate":1"#, with: #""rate":1,"accepts":[0,17,18],"skip":15"#)) else { Issue.record("no track"); return }
+        #expect(track.accepts == [0, 17, 18] && track.skip == 15)
+        guard case .track(let quiet) = NowPlaying.parse(line) else { Issue.record("no track"); return }
+        #expect(quiet.accepts.isEmpty && quiet.skip == 0)
+    }
+
     @Test func standsStillWhilePaused() {
         var track = NowPlaying.Track(id: "1", title: "Song", artist: "", album: "", duration: 200, elapsed: 30, measuredAt: Date(), rate: 1, isPlaying: false, app: "")
         #expect(track.position(at: track.measuredAt + 60) == 30)
@@ -41,6 +63,6 @@ struct NowPlayingTests {
     }
 
     @Test func sendsPlainCommands() {
-        #expect([NowPlaying.Command.toggle, .next, .previous, .seek(61.256)].map(\.line) == ["toggle", "next", "previous", "seek 61.26"])
+        #expect([NowPlaying.Command.toggle, .next, .previous, .skip(-15), .seek(61.256)].map(\.line) == ["toggle", "next", "previous", "skip -15", "seek 61.26"])
     }
 }

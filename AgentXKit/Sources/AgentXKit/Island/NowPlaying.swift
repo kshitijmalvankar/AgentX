@@ -22,21 +22,48 @@ final class NowPlaying {
         var isPlaying: Bool
         /// The app it plays in ("com.google.Chrome").
         var app: String
+        /// What its player accepts right now, in macOS's numbers. Empty when it doesn't say.
+        var accepts: Set<Int> = []
+        /// How many seconds it likes to skip, or 0.
+        var skip: Double = 0
 
         /// Seconds into it at `date`.
         func position(at date: Date = Date()) -> Double {
             let now = elapsed + (isPlaying ? max(0, date.timeIntervalSince(measuredAt)) * (rate > 0 ? rate : 1) : 0)
             return duration > 0 ? min(duration, max(0, now)) : max(0, now)
         }
+
+        /// What the button before or after play does. A song has a next one; a video on a website often doesn't,
+        /// and ignores the question, so the button skips some seconds there. `none`: neither works, as in a live stream.
+        func step(forward: Bool) -> Step {
+            if accepts.isEmpty || accepts.contains(forward ? 4 : 5) { return .track }
+            guard skips(forward: forward) || duration > 0 else { return .none }
+            return .seconds(skip > 0 ? skip.rounded() : 10)
+        }
+
+        func command(forward: Bool, at date: Date = Date()) -> Command? {
+            switch step(forward: forward) {
+            case .none: nil
+            case .track: forward ? .next : .previous
+            case .seconds(let seconds):
+                skips(forward: forward) ? .skip(forward ? seconds : -seconds)
+                    : .seek(min(duration, max(0, position(at: date) + (forward ? seconds : -seconds))))
+            }
+        }
+
+        private func skips(forward: Bool) -> Bool { accepts.contains(forward ? 17 : 18) }
     }
 
+    enum Step: Equatable { case track, seconds(Double), none }
+
     enum Command: Equatable {
-        case toggle, next, previous, seek(Double)
+        case toggle, next, previous, skip(Double), seek(Double)
         var line: String {
             switch self {
             case .toggle: "toggle"
             case .next: "next"
             case .previous: "previous"
+            case .skip(let seconds): "skip \(String(format: "%.0f", seconds))"
             case .seek(let seconds): "seek \(String(format: "%.2f", seconds))"
             }
         }
@@ -95,6 +122,7 @@ final class NowPlaying {
         case .toggle:
             (now.elapsed, now.measuredAt) = (now.position(), Date())
             now.isPlaying.toggle()
+        case .skip(let seconds): (now.elapsed, now.measuredAt) = (max(0, now.position() + seconds), Date())
         case .seek(let seconds): (now.elapsed, now.measuredAt) = (seconds, Date())
         case .next, .previous: return
         }
@@ -155,7 +183,8 @@ final class NowPlaying {
     nonisolated static func parse(_ line: String, now: Date = Date()) -> Report? {
         struct Message: Decodable {
             var track, title, artist, album, app, cover, error: String?
-            var duration, elapsed, rate: Double?
+            var duration, elapsed, rate, skip: Double?
+            var accepts: [Int]?
             var playing: Bool?
         }
         guard let message = try? JSONDecoder().decode(Message.self, from: Data(line.utf8)) else { return nil }
@@ -164,7 +193,8 @@ final class NowPlaying {
         guard let id = message.track, let title = message.title else { return message.playing == nil ? nil : .nothing }
         return .track(Track(id: id, title: title, artist: message.artist ?? "", album: message.album ?? "",
                             duration: max(0, message.duration ?? 0), elapsed: max(0, message.elapsed ?? 0),
-                            measuredAt: now, rate: message.rate ?? 1, isPlaying: message.playing ?? false, app: message.app ?? ""))
+                            measuredAt: now, rate: message.rate ?? 1, isPlaying: message.playing ?? false, app: message.app ?? "",
+                            accepts: Set(message.accepts ?? []), skip: max(0, message.skip ?? 0)))
     }
 
     func receive(_ line: String) {

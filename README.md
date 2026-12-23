@@ -106,7 +106,7 @@ Claude counts wherever it works on this Mac: in AgentX, in the Claude app, in a 
 
 | Page | What's on it |
 |---|---|
-| **Now Playing** | Whatever plays on this Mac, in any app or browser: cover, title, a bar you can drag, play, pause, skip |
+| **Now Playing** | Whatever plays on this Mac, in any app or browser: cover, title, a bar you can drag, play and pause, next and previous. Where the player has no next one (most videos on a website), those two buttons skip some seconds instead |
 | **Claude** | What needs your OK (with Allow and Deny when all of the request fits), what's running and how far along it is, your plan's limits, and buttons to ask, start a chat or a session, or stop everything. **You can answer Claude right here** |
 | **Calendar** | Your next meeting, how long until it starts, a **Join** button if it's a video call, and the rest of the next day |
 | **Files** | A shelf for files you're moving around |

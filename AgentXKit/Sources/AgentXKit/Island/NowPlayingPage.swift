@@ -66,9 +66,9 @@ struct NowPlayingPage: View {
                     TrackPosition(track: track, light: light) { playing.send(.seek($0)) }
                         .padding(.top, 9)
                     HStack(spacing: 8) {
-                        PlayerButton(symbol: "backward.fill", label: "Previous") { playing.send(.previous) }
+                        StepButton(track: track, forward: false, send: playing.send)
                         PlayerButton(symbol: track.isPlaying ? "pause.fill" : "play.fill", label: track.isPlaying ? "Pause" : "Play", isMain: true) { playing.send(.toggle) }
-                        PlayerButton(symbol: "forward.fill", label: "Next") { playing.send(.next) }
+                        StepButton(track: track, forward: true, send: playing.send)
                         Spacer(minLength: 8)
                         output(track)
                     }
@@ -167,6 +167,32 @@ private struct TrackPosition: View {
 
     static func clock(_ seconds: Double) -> String {
         Duration.seconds(max(0, seconds.rounded(.down))).formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+    }
+}
+
+/// Before or after play: another track, or some seconds back or on where there isn't one.
+private struct StepButton: View {
+    let track: NowPlaying.Track
+    let forward: Bool
+    let send: (NowPlaying.Command) -> Void
+    /// The numbers macOS has a symbol for.
+    private static let drawn: Set<Double> = [5, 10, 15, 30, 45, 60, 75, 90]
+
+    var body: some View {
+        let step = track.step(forward: forward)
+        PlayerButton(symbol: symbol(step), label: label(step)) { track.command(forward: forward).map(send) }
+            .disabled(step == .none)
+            .opacity(step == .none ? 0.3 : 1)
+    }
+
+    private func symbol(_ step: NowPlaying.Step) -> String {
+        guard case .seconds(let seconds) = step else { return forward ? "forward.fill" : "backward.fill" }
+        return (forward ? "goforward" : "gobackward") + (Self.drawn.contains(seconds) ? ".\(Int(seconds))" : "")
+    }
+
+    private func label(_ step: NowPlaying.Step) -> String {
+        guard case .seconds(let seconds) = step else { return forward ? "Next" : "Previous" }
+        return "\(Int(seconds)) seconds \(forward ? "on" : "back")"
     }
 }
 
