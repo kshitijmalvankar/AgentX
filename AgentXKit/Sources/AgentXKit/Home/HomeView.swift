@@ -207,14 +207,50 @@ private struct HomeBackdrop: View {
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(nsColor: .windowBackgroundColor)))
                 for section in AppSection.allCases {
                     guard let frame = frames[section] else { continue }
-                    let center = CGPoint(x: frame.midX, y: frame.midY + top), radius = frame.width * 1.35
-                    context.fill(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
-                                 with: .radialGradient(Gradient(colors: [section.tint.opacity(colorScheme == .dark ? 0.3 : 0.24), section.tint.opacity(0)]),
-                                                       center: center, startRadius: 0, endRadius: radius))
+                    context.glow(section.tint, at: CGPoint(x: frame.midX, y: frame.midY + top), radius: frame.width * 1.35,
+                                 strength: SectionLight.strength(colorScheme))
                 }
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// The light of a page: its bubble's colour, falling in from the top, with a little of it
+/// in the opposite corner. It stands still, so it costs nothing while you read.
+struct PageBackdrop: View {
+    let section: AppSection
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(nsColor: .windowBackgroundColor)))
+            for light in SectionLight.page(size) {
+                context.glow(section.tint, at: light.center, radius: light.radius, strength: SectionLight.strength(colorScheme) * light.share)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// How the sections' colours shine, the same on the home screen and on their pages.
+enum SectionLight {
+    struct Spot: Equatable { var center: CGPoint, radius: CGFloat, share: Double }
+
+    static func strength(_ scheme: ColorScheme) -> Double { scheme == .dark ? 0.3 : 0.24 }
+
+    /// Where the light falls on a page of this size.
+    static func page(_ size: CGSize) -> [Spot] {
+        let reach = max(size.width, size.height)
+        return [Spot(center: CGPoint(x: size.width * 0.28, y: 0), radius: reach * 0.7, share: 1),
+                Spot(center: CGPoint(x: size.width, y: size.height), radius: reach * 0.5, share: 0.6)]
+    }
+}
+
+private extension GraphicsContext {
+    func glow(_ color: Color, at center: CGPoint, radius: CGFloat, strength: Double) {
+        fill(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
+             with: .radialGradient(Gradient(colors: [color.opacity(strength), color.opacity(0)]), center: center, startRadius: 0, endRadius: radius))
     }
 }
 

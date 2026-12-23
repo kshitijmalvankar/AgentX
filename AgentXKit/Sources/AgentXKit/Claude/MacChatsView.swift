@@ -102,6 +102,7 @@ private struct MacChatList: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)   // the page's light shows through
         .safeAreaPadding(.top, 10)   // its first header clear of the toolbar
         // The Delete key (and Edit → Delete) on the selected conversation.
         .onDeleteCommand {

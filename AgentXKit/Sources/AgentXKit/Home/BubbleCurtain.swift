@@ -41,7 +41,7 @@ final class BubbleCurtain: NSView {
     /// Swell from `bubble` (from the content's top left) until the window is covered.
     func open(from bubble: CGRect, in content: CGSize, tint: NSColor, picture: CGImage?) {
         let start = isUp ? now(shell) : state(bubble, in: content, tint: tint)
-        let end = full()
+        let end = full(tint)
         setFace(picture)
         move(from: start, to: end, time: Self.openTime, bounce: 0) {
             if !self.isUp { self.animate(self.shell, "opacity", 0, 1, 0.08) }
@@ -52,8 +52,8 @@ final class BubbleCurtain: NSView {
     }
 
     /// Lie over the whole window, quickly, so what's under it can change.
-    func cover() {
-        let end = full()
+    func cover(tint: NSColor) {
+        let end = full(tint)
         setFace(nil)
         move(from: end, to: end, time: 0, bounce: nil) {
             self.animate(self.shell, "opacity", self.isUp ? self.shell.presentation()?.opacity ?? 1 : 0, 1, Self.coverTime)
@@ -62,7 +62,7 @@ final class BubbleCurtain: NSView {
 
     /// Shrink into `bubble`, from the whole window or from however far it had opened.
     func close(to bubble: CGRect, in content: CGSize, tint: NSColor, picture: CGImage?) {
-        let start = isUp ? now(shell) : full(), end = state(bubble, in: content, tint: tint)
+        let start = isUp ? now(shell) : full(tint), end = state(bubble, in: content, tint: tint)
         setFace(picture)
         move(from: start, to: end, time: Self.closeTime, bounce: 0.14) {
             self.animate(self.face, "position", start.center, end.center, Self.closeTime, bounce: 0.14)
@@ -93,9 +93,10 @@ final class BubbleCurtain: NSView {
               color: color(tint))
     }
 
-    private func full() -> State {
+    /// Over the whole window, in about the shade of the page that's under it.
+    private func full(_ tint: NSColor) -> State {
         let size = CGSize(width: bounds.width + Self.overscan * 2, height: bounds.height + Self.overscan * 2)
-        return State(center: CGPoint(x: bounds.midX, y: bounds.midY), size: size, radius: 20, color: color(nil))
+        return State(center: CGPoint(x: bounds.midX, y: bounds.midY), size: size, radius: 20, color: color(tint, share: 0.08))
     }
 
     /// Where a move that's under way has got to.
@@ -104,11 +105,11 @@ final class BubbleCurtain: NSView {
         return State(center: seen.position, size: seen.bounds.size, radius: seen.cornerRadius, color: seen.backgroundColor ?? color(nil))
     }
 
-    private func color(_ tint: NSColor?) -> CGColor {
+    private func color(_ tint: NSColor?, share: CGFloat = 0.22) -> CGColor {
         var color = NSColor.windowBackgroundColor.cgColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let base = NSColor.windowBackgroundColor
-            color = (tint.flatMap { base.blended(withFraction: 0.22, of: $0) } ?? base).cgColor
+            color = (tint.flatMap { base.blended(withFraction: share, of: $0) } ?? base).cgColor
         }
         return color
     }
@@ -217,7 +218,7 @@ final class PageStage {
         // From one page straight to another.
         if isPageVisible, !isMoving { page = bubble.section; return }
         run {
-            if reduceMotion { self.curtain.cover() } else {
+            if reduceMotion { self.curtain.cover(tint: NSColor(bubble.section.tint)) } else {
                 self.curtain.open(from: bubble.frame, in: bubble.content, tint: NSColor(bubble.section.tint), picture: bubble.picture)
             }
             let covered = ContinuousClock.now + .seconds(reduceMotion ? BubbleCurtain.coverTime : BubbleCurtain.openTime)
@@ -236,7 +237,7 @@ final class PageStage {
         run {
             // The page isn't there yet when you change your mind quickly: just turn round.
             if self.isPageVisible || reduceMotion {
-                self.curtain.cover()
+                self.curtain.cover(tint: NSColor(bubble.section.tint))
                 try await Task.sleep(for: .seconds(BubbleCurtain.coverTime))
             }
             self.isPageVisible = false

@@ -82,7 +82,7 @@ AgentX.app (SwiftUI)  ── JSON lines over stdin/stdout ──  agent-core (No
 
 ### Home
 
-AgentX opens on its home screen: six bubbles that float in the window, one per section. Click one and it opens into its page; the **Home** button (⌘0) takes you back. ⌘1 to ⌘6 open **Sessions**, **Chats**, **GitHub**, **System**, **Dashboard** and **Automations** from anywhere.
+AgentX opens on its home screen: six bubbles that float in the window, one per section. Click one and it opens into its page; the **Home** button (⌘0) takes you back. ⌘1 to ⌘6 open **Sessions**, **Chats**, **GitHub**, **System**, **Dashboard** and **Automations** from anywhere. Each page glows in its bubble's colour: Sessions blue, Chats orange, GitHub purple, System green, Dashboard pink, Automations teal.
 
 A bubble shows only its name while all is quiet. When something is going on, it says so, with a ring around it:
 

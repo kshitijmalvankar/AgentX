@@ -166,6 +166,8 @@ struct GitHubView: View {
             }
             .width(min: 120, ideal: 170)
         }
+        .scrollContentBackground(.hidden)   // the page's light shows through
+        .alternatingRowBackgrounds(.disabled)
         .contextMenu(forSelectionType: GitHubRepo.ID.self) { ids in
             if let repo = ids.first.flatMap({ id in s.repos.first { $0.id == id } }) {
                 Button("Open on GitHub", systemImage: "arrow.up.forward.square") { open(repo) }

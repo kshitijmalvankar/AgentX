@@ -126,6 +126,7 @@ struct SessionListView: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)   // the page's light shows through
         .safeAreaPadding(.top, 10)   // its first header clear of the toolbar
         .searchable(text: $search, placement: .sidebar, prompt: "Search sessions")
         .overlay {

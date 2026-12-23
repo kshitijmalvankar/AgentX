@@ -189,6 +189,22 @@ struct HomeTests {
         #expect(BubbleStatus.dashboard(planUsed: 0.82) == BubbleStatus(text: "82% of plan", tone: .warning, progress: 0.82))
     }
 
+    // MARK: Light
+
+    /// Every page glows from the top, strongest there, in every window it fits in.
+    @Test(arguments: windows)
+    func aPagesLightFallsInFromTheTop(size: CGSize) throws {
+        let spots = SectionLight.page(size)
+        let main = try #require(spots.first)
+        #expect(main.center.y == 0 && (0...size.width).contains(main.center.x))
+        #expect(main.radius >= size.height * 0.7)
+        #expect(spots.dropFirst().allSatisfy { $0.share < main.share })
+    }
+
+    @Test func eachSectionHasItsOwnColour() {
+        #expect(Set(AppSection.allCases.map(\.tint)).count == AppSection.allCases.count)
+    }
+
     // MARK: Getting around
 
     @Test @MainActor func startsOnTheHomeScreen() {

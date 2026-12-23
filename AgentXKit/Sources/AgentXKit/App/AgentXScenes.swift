@@ -200,6 +200,7 @@ private struct PageView: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { PageBackdrop(section: section).ignoresSafeArea() }
             .toolbar {
                 ToolbarItem(placement: .navigation) {
                     Button("Home", systemImage: "house") { model.section = nil }
