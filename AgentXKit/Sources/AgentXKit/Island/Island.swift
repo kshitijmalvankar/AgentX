@@ -64,12 +64,18 @@ final class Island {
     static let shared = Island()
 
     enum Phase: Equatable { case closed, notice(IslandNotice), open }
+    /// Where something it has to say goes: in the island itself, or on a line under the page you keep open.
+    enum Spot: Equatable { case island, line, nowhere }
 
     private(set) var phase = Phase.closed
     private(set) var geometry = IslandGeometry(screen: .zero, notch: CGSize(width: 180, height: 32), hasNotch: true)
     var page = IslandPage.claude {
         didSet { if page != oldValue { defaults.set(page.rawValue, forKey: "islandPage") } }
     }
+    /// You clicked this page's button: it stays while you're busy elsewhere, until you click it again.
+    private(set) var isKept = false
+    /// What there's to say meanwhile, under that page.
+    private(set) var line: IslandNotice?
     var settings: IslandSettings {
         didSet {
             guard settings != oldValue else { return }
@@ -198,6 +204,7 @@ final class Island {
         if isOn, settings.shownPages.contains(.shelf) { shelf.load() }
         if !settings.answersHere || !settings.shownPages.contains(.claude) { finished = [] }
         if !settings.shownPages.contains(page), let first = settings.shownPages.first { page = first }
+        if isKept, !settings.keepsClickedPage { close() }
     }
 
     private func show() {
@@ -232,6 +239,7 @@ final class Island {
         level = nil
         stopListening()
         isFileOver = false
+        (isKept, line) = (false, nil)
         phase = .closed
         panel?.orderOut(nil)
         panel = nil
@@ -301,7 +309,8 @@ final class Island {
     /// You're bringing a file: open for it. What a drag carries is put on its pasteboard after you press
     /// the button, so an unchanged one means you're only selecting text or moving a window.
     private func noticeFile() {
-        guard !isFileOver, !isDraggingOut, geometry.dropArea.contains(NSEvent.mouseLocation), settings.shownPages.contains(.shelf) else { return }
+        let target = phase == .open && page == .shelf ? area : geometry.dropArea
+        guard !isFileOver, !isDraggingOut, target.contains(NSEvent.mouseLocation), settings.shownPages.contains(.shelf) else { return }
         let board = NSPasteboard(name: .drag)
         guard board.changeCount != dragCount, Shelf.canTake(board) else { return }
         pending?.cancel()
@@ -332,7 +341,7 @@ final class Island {
             // Not in the middle of dragging a slider. A file you carry elsewhere is another matter: it's in the way then.
             if NSEvent.pressedMouseButtons != 0, !self.isFileOver, !self.isDraggingOut { self.closeSoon(); return }
             // Not while you're answering either: that ends with a click somewhere else, or Esc.
-            if self.panel?.isKeyWindow == true || self.listeningFor != nil { return }
+            if self.panel?.isKeyWindow == true || self.listeningFor != nil || self.isKept { return }
             if !self.area.contains(NSEvent.mouseLocation) { self.close() }
         }
     }
@@ -348,6 +357,7 @@ final class Island {
     func open(_ wanted: IslandPage? = nil) {
         guard !settings.shownPages.isEmpty else { return }
         noticeEnds?.cancel()
+        line = nil
         controls.refresh()
         if case .notice(let notice) = phase, wanted == nil, let about = page(for: notice) { page = about } else if let wanted { page = wanted } else if settings.opensOnWhatsUp, let now = whatsUp { page = now }
         phase = .open
@@ -356,10 +366,19 @@ final class Island {
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
 
+    /// A click on a page's button: it stays open then. Another click on the same one closes it.
+    func pick(_ wanted: IslandPage) {
+        guard phase == .open else { return }
+        if isKept, page == wanted { close(); return }
+        (page, line) = (wanted, nil)
+        isKept = settings.keepsClickedPage
+    }
+
     func close() {
         guard phase == .open else { return }
         stopListening()
         phase = .closed
+        (isKept, line) = (false, nil)
         isPointerInside = false
         isFileOver = false
         panel?.ignoresMouseEvents = true
@@ -537,7 +556,7 @@ final class Island {
 
     /// You clicked somewhere else while typing here.
     private func lostKeyboard() {
-        guard phase == .open, listeningFor == nil, !area.contains(NSEvent.mouseLocation) else { return }
+        guard phase == .open, !isKept, listeningFor == nil, !area.contains(NSEvent.mouseLocation) else { return }
         close()
     }
 
@@ -630,12 +649,30 @@ final class Island {
         say(notice)
     }
 
+    static func spot(for notice: IslandNotice, phase: Phase, page: IslandPage, isKept: Bool) -> Spot {
+        guard phase == .open else { return .island }
+        // Its own page says it already. And one that's only open while you point at it closes in a moment.
+        return isKept && page != (notice.meeting == nil ? .claude : .calendar) ? .line : .nowhere
+    }
+
     func say(_ notice: IslandNotice) {
-        guard settings.isOn, notice.meeting != nil || settings.speaksUp && settings.shownPages.contains(.claude), panel != nil, phase != .open else { return }
-        phase = .notice(notice)
+        guard settings.isOn, notice.meeting != nil || settings.speaksUp && settings.shownPages.contains(.claude), panel != nil else { return }
+        let seconds: Double = notice.kind == .meeting ? 12 : notice.kind == .needsYou ? 6 : 4
+        switch Self.spot(for: notice, phase: phase, page: page, isKept: isKept) {
+        case .nowhere: return
+        case .line:
+            withAnimation(Motion.arrive) { line = notice }
+            noticeEnds?.cancel()
+            noticeEnds = Task {
+                try? await Task.sleep(for: .seconds(seconds * 2))   // it's small, and you're busy elsewhere
+                if !Task.isCancelled, line == notice { withAnimation(Motion.settle) { line = nil } }
+            }
+            return
+        case .island: phase = .notice(notice)
+        }
         noticeEnds?.cancel()
         noticeEnds = Task {
-            try? await Task.sleep(for: .seconds(notice.kind == .meeting ? 12 : notice.kind == .needsYou ? 6 : 4))
+            try? await Task.sleep(for: .seconds(seconds))
             // Not under your pointer, on the way to its button.
             while !Task.isCancelled, isPointerInside, phase == .notice(notice) { try? await Task.sleep(for: .seconds(0.5)) }
             if !Task.isCancelled, phase == .notice(notice) { phase = .closed }
@@ -646,8 +683,8 @@ final class Island {
     func follow(_ notice: IslandNotice) {
         noticeEnds?.cancel()
         // What can be answered or joined here opens here.
-        if notice.meeting != nil || notice.conversation.map({ key in finished.contains { $0.id == key } }) == true { open(); return }
-        phase = .closed
+        if notice.meeting != nil || notice.conversation.map({ key in finished.contains { $0.id == key } }) == true { open(page(for: notice)); return }
+        if phase == .open { close() } else { phase = .closed }
         if let work = notice.external { model?.openExternal(work); return }
         if let key = notice.conversation { model?.openSession(key) }
         model?.showMainWindow()

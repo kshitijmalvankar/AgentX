@@ -50,6 +50,8 @@ struct IslandSettings: Codable, Equatable, Sendable {
     var opensOnHover = true
     /// Seconds the pointer rests on it before it opens.
     var hoverDelay = 0.08
+    /// A page stays open once you click its button, until you click it again.
+    var keepsClickedPage = true
     var style = Style.glow
     /// A little of that light around it while it's closed.
     var glowsWhenClosed = true
@@ -96,6 +98,7 @@ struct IslandSettings: Codable, Equatable, Sendable {
         read(.hiddenControls, \.hiddenControls)
         read(.opensOnHover, \.opensOnHover)
         read(.hoverDelay, \.hoverDelay)
+        read(.keepsClickedPage, \.keepsClickedPage)
         read(.style, \.style)
         read(.glowsWhenClosed, \.glowsWhenClosed)
         read(.size, \.size)

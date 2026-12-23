@@ -16,6 +16,7 @@ struct IslandSettingsTests {
         settings.hiddenPages = [.claude]
         settings.hiddenControls = [.keyboard]
         settings.opensOnHover = false
+        settings.keepsClickedPage = false
         settings.style = .glass
         settings.save(to: scratch.defaults)
         #expect(IslandSettings.load(from: scratch.defaults) == settings)
@@ -28,7 +29,7 @@ struct IslandSettingsTests {
         let scratch = ScratchDefaults("agentx-island")
         defer { scratch.remove() }
         let settings = IslandSettings.load(from: scratch.defaults)
-        #expect(settings.isOn && settings.opensOnHover)
+        #expect(settings.isOn && settings.opensOnHover && settings.keepsClickedPage)
         #expect(settings.shownPages == IslandPage.allCases)
     }
 
@@ -157,5 +158,67 @@ struct IslandGeometryTests {
         #expect(!path.contains(CGPoint(x: 2, y: 98)) && path.contains(CGPoint(x: 100, y: 98)))
         // While it's still tiny, the corners shrink with it.
         #expect(IslandShape(top: 12, bottom: 30).path(in: CGRect(x: 0, y: 0, width: 40, height: 20)).boundingRect.maxY <= 20.01)
+    }
+}
+
+@MainActor
+@Suite("Island: a page you keep open")
+struct IslandKeptPageTests {
+    private func island(_ change: (inout IslandSettings) -> Void = { _ in }) -> (Island, ScratchDefaults) {
+        let scratch = ScratchDefaults("agentx-island")
+        var settings = IslandSettings()
+        change(&settings)
+        settings.save(to: scratch.defaults)
+        return (Island(defaults: scratch.defaults), scratch)
+    }
+
+    @Test func aClickKeepsItAndAnotherClosesIt() {
+        let (island, scratch) = island()
+        defer { scratch.remove() }
+        island.open(.claude)
+        #expect(!island.isKept, "only pointing at it: it closes when you leave")
+        island.pick(.shelf)
+        #expect(island.isKept && island.page == .shelf && island.phase == .open)
+        island.pick(.calendar)
+        #expect(island.isKept && island.page == .calendar, "another page takes its place")
+        island.pick(.calendar)
+        #expect(!island.isKept && island.phase == .closed)
+        island.open(.claude)
+        #expect(!island.isKept, "the next time starts afresh")
+        island.pick(.claude)
+        #expect(island.isKept && island.phase == .open, "the page it opened on can be kept too")
+    }
+
+    @Test func aFileBroughtToItGoesOnTheShelfAndItStays() {
+        let (island, scratch) = island()
+        defer { scratch.remove() }
+        island.open(.claude)
+        island.pick(.calendar)
+        island.open(.shelf)   // what holding a file over it does
+        #expect(island.isKept && island.page == .shelf)
+    }
+
+    @Test func notWhenTurnedOff() {
+        let (island, scratch) = island { $0.keepsClickedPage = false }
+        defer { scratch.remove() }
+        island.open(.claude)
+        island.pick(.shelf)
+        #expect(!island.isKept && island.page == .shelf && island.phase == .open)
+        island.pick(.shelf)
+        #expect(island.phase == .open)
+    }
+
+    @Test("It says things under a page you keep, not over it, and not twice")
+    func whereItSpeaks() {
+        let work = IslandNotice(kind: .done, title: "Fix login", detail: "Done")
+        let start = Date(), meeting = IslandNotice(kind: .meeting, title: "Standup", detail: "Starts now", meeting: Meeting(id: "1", title: "Standup", start: start, end: start + 900))
+        func spot(_ notice: IslandNotice, _ phase: Island.Phase, _ page: IslandPage, _ isKept: Bool) -> Island.Spot { Island.spot(for: notice, phase: phase, page: page, isKept: isKept) }
+        #expect(spot(work, .closed, .shelf, false) == .island)
+        #expect(spot(work, .notice(meeting), .shelf, false) == .island)
+        #expect(spot(work, .open, .shelf, false) == .nowhere)
+        #expect(spot(work, .open, .shelf, true) == .line)
+        #expect(spot(work, .open, .claude, true) == .nowhere)
+        #expect(spot(meeting, .open, .claude, true) == .line)
+        #expect(spot(meeting, .open, .calendar, true) == .nowhere)
     }
 }

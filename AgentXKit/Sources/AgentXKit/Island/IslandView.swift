@@ -251,7 +251,7 @@ private struct NoticeView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            LightMark(symbol: symbol, light: Island.light(of: notice.kind), size: 36)
+            LightMark(symbol: notice.kind.symbol, light: Island.light(of: notice.kind), size: 36)
                 .symbolEffect(.bounce, options: .nonRepeating, value: notice.id)
             VStack(alignment: .leading, spacing: 1) {
                 Text(notice.title).font(.system(size: 14.5, weight: .bold)).lineLimit(1)
@@ -267,14 +267,39 @@ private struct NoticeView: View {
         .accessibilityElement(children: notice.meeting == nil ? .combine : .contain)
         .accessibilityAddTraits(.isButton)
     }
+}
 
-    private var symbol: String {
-        switch notice.kind {
+private extension IslandNotice.Kind {
+    var symbol: String {
+        switch self {
         case .needsYou: "hand.raised.fill"
         case .done: "checkmark"
         case .failed: "exclamationmark"
         case .meeting: "calendar"
         }
+    }
+}
+
+/// The same on one line, under the page you keep open.
+private struct NoticeLine: View {
+    let notice: IslandNotice
+    let join: (Meeting) -> Void
+
+    var body: some View {
+        HStack(spacing: 9) {
+            LightMark(symbol: notice.kind.symbol, light: Island.light(of: notice.kind), size: 24)
+            Text(notice.title).font(.system(size: 13, weight: .bold)).lineLimit(1).layoutPriority(1)
+            Text(notice.detail).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+            Spacer(minLength: 0)
+            if let meeting = notice.meeting, let call = meeting.call { JoinButton(call: call) { join(meeting) } }
+        }
+        .padding(.leading, 11)
+        .padding(.trailing, notice.meeting?.call == nil ? 14 : 4)
+        .frame(height: 46)
+        .frosted(.capsule)
+        .contentShape(.capsule)
+        .accessibilityElement(children: notice.meeting == nil ? .combine : .contain)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -336,8 +361,17 @@ private struct OpenIsland: View {
             .transition(turn)
             .padding(.horizontal, 24)
             .padding(.top, 14)
-            .padding(.bottom, 24)
+            .padding(.bottom, island.line == nil ? 24 : 14)
+
+            if let line = island.line {
+                NoticeLine(notice: line) { island.join($0) }
+                    .onTapGesture { island.follow(line) }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 26)
+                    .transition(.opacity)
+            }
         }
+        .overlay(alignment: .bottom) { if island.isKept { CloseHandle { island.close() }.transition(.opacity) } }
         .foregroundStyle(.white)
     }
 
@@ -349,37 +383,70 @@ private struct OpenIsland: View {
     }
 
     private func pageButton(_ page: IslandPage) -> some View {
-        BarButton(symbol: page.symbol, label: page.title, light: island.page == page ? island.light(of: page).first : nil, space: space, badge: badge(page)) {
-            withAnimation(Motion.arrive) { island.page = page }
+        let isHere = island.page == page
+        return BarButton(symbol: page.symbol, label: isHere && island.isKept ? "Close \(page.title)" : page.title, light: isHere ? island.light(of: page).first : nil, space: space,
+                         badge: badge(page), activity: isHere ? nil : activity(page)) {
+            withAnimation(Motion.arrive) { island.pick(page) }
+        }
+    }
+
+    /// What's going on there while you're on another page.
+    private func activity(_ page: IslandPage) -> BarButton.Activity? {
+        switch page {
+        case .claude: model.claudeStatus.tone == .working ? .working(model.claudeStatus.progress) : nil
+        case .nowPlaying: island.nowPlaying.track?.isPlaying == true ? .playing(island.nowPlaying.light.first) : nil
+        case .calendar, .shelf, .controls: nil
         }
     }
 
     private func badge(_ page: IslandPage) -> Bool {
         switch page {
-        case .claude: !model.sessions.approvals.isEmpty
+        case .claude: model.claudeStatus.tone == .needsYou || island.page != .claude && !island.shownFinished(model).isEmpty
         case .calendar: island.meetings.soon != nil
         case .nowPlaying, .shelf, .controls: false
         }
     }
 }
 
+/// Under a page that stays open: folds the island up.
+private struct CloseHandle: View {
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.compact.up")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white.opacity(isHovered ? 1 : 0.45))
+                .frame(width: 110, height: 20)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in withAnimation(Motion.quick) { isHovered = hovering } }
+        .help("Close the island")
+        .accessibilityLabel("Close the island")
+    }
+}
+
 /// A small button beside the camera. The page you're on is lit, with a dot under it.
 private struct BarButton: View {
+    /// Claude at work (how far, if that's known), or music in its colour.
+    enum Activity: Equatable { case working(Double?), playing(Color) }
+
     let symbol: String
     let label: String
     /// Set for the page you're on.
     var light: Color?
     var space: Namespace.ID?
     var badge = false
+    /// Shown instead of the symbol.
+    var activity: Activity?
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: .semibold))
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(light ?? .white.opacity(isHovered ? 1 : 0.5))
+            picture
                 .frame(width: 32, height: 26)
                 .background(.white.opacity(isHovered && light == nil ? 0.1 : 0), in: .capsule)
                 .overlay(alignment: .bottom) {
@@ -394,7 +461,24 @@ private struct BarButton: View {
         .onHover { hovering in withAnimation(Motion.quick) { isHovered = hovering } }
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityValue(activity.map { if case .working = $0 { "Working" } else { "Playing" } } ?? "")
         .accessibilityAddTraits(light == nil ? [] : .isSelected)
+    }
+
+    @ViewBuilder private var picture: some View {
+        switch activity {
+        case .working(let progress):
+            ActivityRing(style: progress.map { .progress($0) } ?? .turning, color: IslandLight.claude.first, lineWidth: 2.2)
+                .frame(width: 19, height: 19)
+                .overlay { Image(systemName: symbol).font(.system(size: 8, weight: .bold)).foregroundStyle(IslandLight.claude.first) }
+                .allowsHitTesting(false)
+        case .playing(let color): SoundBars(color: color).frame(width: 15, height: 12)
+        case nil:
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(light ?? .white.opacity(isHovered ? 1 : 0.5))
+        }
     }
 }
 

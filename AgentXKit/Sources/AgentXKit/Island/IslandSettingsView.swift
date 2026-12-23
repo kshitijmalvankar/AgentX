@@ -53,6 +53,9 @@ struct IslandSettingsView: View {
                             }
                         }
                     }
+                    Toggle("Keep a page open when you click its button", isOn: $island.settings.keepsClickedPage)
+                    Text("It stays while you work elsewhere, to bring files to the shelf for instance. Click the button again, or the arrow at the bottom, to close it.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("While it's closed") {
                     Toggle("Show music that's playing", isOn: $island.settings.showsMusicWhenClosed)
