@@ -64,6 +64,8 @@ struct IslandSettings: Codable, Equatable, Sendable {
     /// What's beside the camera while it's closed.
     var showsMusicWhenClosed = true
     var showsClaudeWhenClosed = true
+    /// Whatever else is going on gets a bubble next to it. Otherwise it only shows what comes first.
+    var showsBubbles = true
     /// It grows for a moment when Claude finishes or needs you.
     var speaksUp = true
     /// What Claude finished stays on its page for you to answer.
@@ -109,6 +111,7 @@ struct IslandSettings: Codable, Equatable, Sendable {
         (extraHeight, extraWidth) = (min(12, max(-4, extraHeight)), min(24, max(-8, extraWidth)))
         read(.showsMusicWhenClosed, \.showsMusicWhenClosed)
         read(.showsClaudeWhenClosed, \.showsClaudeWhenClosed)
+        read(.showsBubbles, \.showsBubbles)
         read(.speaksUp, \.speaksUp)
         read(.opensOnWhatsUp, \.opensOnWhatsUp)
         read(.answersHere, \.answersHere)

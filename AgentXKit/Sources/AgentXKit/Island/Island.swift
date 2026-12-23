@@ -2,26 +2,59 @@ import AppKit
 import Observation
 import SwiftUI
 
+/// Something that's going on: the first one is beside the camera, the others are bubbles next to it.
+enum IslandActivity: Equatable {
+    /// How many things Claude waits for you with.
+    case needsYou(Int)
+    /// Minutes until it starts.
+    case meeting(Int)
+    case music
+    /// Claude at work, and how far along it is when that's known.
+    case claude(Double?)
+    /// How many are on the shelf.
+    case files(Int)
+
+    var page: IslandPage {
+        switch self {
+        case .needsYou, .claude: .claude
+        case .meeting: .calendar
+        case .music: .nowPlaying
+        case .files: .shelf
+        }
+    }
+
+    /// What needs you comes first, then a meeting that's about to start; then what plays, Claude at work, and files on the shelf.
+    static func going(claude: BubbleStatus, waiting: Int, isMusicPlaying: Bool, minutesToMeeting: Int? = nil, files: Int = 0, settings: IslandSettings) -> [IslandActivity] {
+        var all: [IslandActivity] = []
+        if settings.showsClaudeWhenClosed, claude.tone == .needsYou { all.append(.needsYou(max(1, waiting))) }
+        if let minutesToMeeting, settings.meetingLead > 0 { all.append(.meeting(minutesToMeeting)) }
+        if settings.showsMusicWhenClosed, isMusicPlaying { all.append(.music) }
+        if settings.showsClaudeWhenClosed, claude.tone == .working { all.append(.claude(claude.progress)) }
+        if settings.showsFilesWhenClosed, files > 0 { all.append(.files(files)) }
+        return all.filter { settings.shownPages.contains($0.page) }
+    }
+}
+
 /// What the closed island shows beside the camera: something on its left, something on its right.
 struct IslandGlance: Equatable {
     enum Left: Equatable { case cover, claude, hand, meeting, files }
     enum Right: Equatable { case bars, working(Double?), count(Int), minutes(Int), files(Int) }
     var left: Left
     var right: Right
+}
 
-    /// What needs you comes first, then a meeting that's about to start; then Claude at work, next to
-    /// the music if there is some. Files on the shelf only show when nothing else does.
-    static func of(claude: BubbleStatus, waiting: Int, isMusicPlaying: Bool, minutesToMeeting: Int? = nil, files: Int = 0, settings: IslandSettings) -> IslandGlance? {
-        let music = isMusicPlaying && settings.showsMusicWhenClosed && settings.shownPages.contains(.nowPlaying)
-        if settings.showsClaudeWhenClosed, settings.shownPages.contains(.claude) {
-            if claude.tone == .needsYou { return IslandGlance(left: .hand, right: .count(max(1, waiting))) }
+extension IslandGlance {
+    /// Without bubbles, music shares its place with Claude at work.
+    init?(_ activities: [IslandActivity], hasBubbles: Bool) {
+        switch activities.first {
+        case nil: return nil
+        case .needsYou(let count): self.init(left: .hand, right: .count(count))
+        case .meeting(let minutes): self.init(left: .meeting, right: .minutes(minutes))
+        case .claude(let progress): self.init(left: .claude, right: .working(progress))
+        case .files(let count): self.init(left: .files, right: .files(count))
+        case .music:
+            if !hasBubbles, activities.count > 1, case .claude(let progress) = activities[1] { self.init(left: .cover, right: .working(progress)) } else { self.init(left: .cover, right: .bars) }
         }
-        if let minutesToMeeting, settings.meetingLead > 0, settings.shownPages.contains(.calendar) { return IslandGlance(left: .meeting, right: .minutes(minutesToMeeting)) }
-        if settings.showsClaudeWhenClosed, settings.shownPages.contains(.claude), claude.tone == .working {
-            return IslandGlance(left: music ? .cover : .claude, right: .working(claude.progress))
-        }
-        if music { return IslandGlance(left: .cover, right: .bars) }
-        return files > 0 && settings.showsFilesWhenClosed && settings.shownPages.contains(.shelf) ? IslandGlance(left: .files, right: .files(files)) : nil
     }
 }
 
@@ -284,17 +317,31 @@ final class Island {
     /// The part of the screen it covers now.
     private var area: CGRect {
         switch phase {
-        case .closed: geometry.hotArea(isBusy: glance != nil, showsLevel: level != nil)
+        case .closed: geometry.hotArea(isBusy: glance != nil, showsLevel: level != nil, bubbles: bubbles.count)
         case .notice: geometry.frame(of: IslandView.noticeSize(geometry)).insetBy(dx: 0, dy: -1)
         case .open: geometry.frame(of: CGSize(width: settings.size.width, height: openHeight)).insetBy(dx: -10, dy: -10)
         }
     }
 
-    var glance: IslandGlance? {
-        guard let model else { return nil }
-        return IslandGlance.of(claude: model.claudeStatus, waiting: model.waitingForYou,
-                               isMusicPlaying: nowPlaying.track?.isPlaying == true,
-                               minutesToMeeting: meetings.soon.map { Meetings.minutes(until: $0, at: meetings.now) }, files: shelf.items.count, settings: settings)
+    var activities: [IslandActivity] {
+        guard let model else { return [] }
+        return IslandActivity.going(claude: model.claudeStatus, waiting: model.waitingForYou,
+                                    isMusicPlaying: nowPlaying.track?.isPlaying == true,
+                                    minutesToMeeting: meetings.soon.map { Meetings.minutes(until: $0, at: meetings.now) }, files: shelf.items.count, settings: settings)
+    }
+
+    var glance: IslandGlance? { IslandGlance(activities, hasBubbles: settings.showsBubbles) }
+
+    /// What else is going on, while it's closed. The level of a key you're pressing has the place to itself.
+    var bubbles: [IslandActivity] {
+        guard settings.showsBubbles, phase == .closed, level == nil else { return [] }
+        return Array(activities.dropFirst().prefix(IslandGeometry.mostBubbles))
+    }
+
+    /// The page of the bubble you're pointing at.
+    private var pageUnderPointer: IslandPage? {
+        let pointer = NSEvent.mouseLocation
+        return bubbles.enumerated().first { geometry.bubble($0.offset).insetBy(dx: -IslandGeometry.bubbleGap / 2, dy: -12).contains(pointer) }?.element.page
     }
 
     private func pointer(_ kind: NSEvent.EventType) {
@@ -330,7 +377,7 @@ final class Island {
         if inside {
             guard settings.opensOnHover, phase != .open else { return }
             // Passing over it on the way to a menu doesn't open it.
-            after(settings.hoverDelay) { self.open() }
+            after(settings.hoverDelay) { self.open(self.pageUnderPointer) }
         } else if phase == .open {
             closeSoon()
         }

@@ -16,6 +16,9 @@ struct IslandGeometry: Equatable, Sendable {
     static let wing: CGFloat = 38
     /// The same while the volume or the brightness changes.
     static let levelWing: CGFloat = 104
+    /// Round, to the right of the island while more than one thing is going on.
+    static let bubbleGap: CGFloat = 6
+    static let mostBubbles = 3
 
     init(screen: CGRect, notch: CGSize, hasNotch: Bool) {
         self.screen = screen
@@ -48,6 +51,14 @@ struct IslandGeometry: Equatable, Sendable {
         CGSize(width: notch.width + (showsLevel ? Self.levelWing * 2 : isBusy ? Self.wing * 2 : 0), height: notch.height)
     }
 
+    var bubbleSize: CGFloat { min(28, notch.height - 2) }
+
+    /// Where the bubbles are, counted from the island.
+    func bubble(_ n: Int) -> CGRect {
+        let island = frame(of: closedSize(isBusy: true)), size = bubbleSize
+        return CGRect(x: island.maxX + Self.bubbleGap + CGFloat(n) * (size + Self.bubbleGap), y: island.midY - size / 2, width: size, height: size)
+    }
+
     /// Where a file you're dragging makes it open: a bit around the camera, so there's something to aim at.
     var dropArea: CGRect { frame(of: CGSize(width: notch.width + 120, height: notch.height + 26)).insetBy(dx: 0, dy: -1) }
 
@@ -63,11 +74,12 @@ struct IslandGeometry: Equatable, Sendable {
     }
 
     /// Where the pointer opens it. With nothing on a display without a camera, only its very top edge.
-    func hotArea(isBusy: Bool, showsLevel: Bool = false) -> CGRect {
+    func hotArea(isBusy: Bool, showsLevel: Bool = false, bubbles: Int = 0) -> CGRect {
         if !hasNotch, !isBusy, !showsLevel { return frame(of: CGSize(width: notch.width, height: 3)).insetBy(dx: 0, dy: -1) }
         // The screen's own edge counts too: the pointer stops there.
         let area = frame(of: closedSize(isBusy: isBusy, showsLevel: showsLevel))
-        return CGRect(x: area.minX, y: area.minY, width: area.width, height: area.height + 1)
+        let right = bubbles > 0 ? bubble(bubbles - 1).maxX : area.maxX
+        return CGRect(x: area.minX, y: area.minY, width: right - area.minX, height: area.height + 1)
     }
 }
 

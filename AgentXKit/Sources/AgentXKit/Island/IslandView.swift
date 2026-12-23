@@ -54,7 +54,21 @@ struct IslandView: View {
                 .clipShape(shape)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
+        // Behind it, so that they come out of it and go back in.
+        .background(alignment: .topTrailing) {
+            HStack(spacing: IslandGeometry.bubbleGap) {
+                ForEach(island.bubbles, id: \.page) { activity in
+                    ActivityBubble(island: island, activity: activity)
+                        .onTapGesture { island.open(activity.page) }
+                        .transition(reduceMotion ? .opacity : .offset(x: -geometry.bubbleSize - IslandGeometry.bubbleGap).combined(with: .scale(scale: 0.5)).combined(with: .opacity))
+                }
+            }
+            .frame(height: geometry.notch.height)
+            .fixedSize()
+            .alignmentGuide(.trailing) { $0[.leading] - IslandGeometry.bubbleGap }
+        }
         .animation(motion, value: island.phase)
+        .animation(motion, value: island.bubbles)
         .animation(motion, value: isInvisible)
         .animation(motion, value: island.glance)
         .animation(motion, value: island.level != nil)
@@ -137,7 +151,7 @@ private struct ClosedIsland: View {
                 right(glance.right).frame(width: IslandGeometry.wing)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(label(glance))
+            .accessibilityLabel(island.activities.first?.label(on: island) ?? "")
         } else {
             Color.clear
         }
@@ -171,15 +185,61 @@ private struct ClosedIsland: View {
         case .files(let count): number("\(count)", .files)
         }
     }
+}
 
-    private func label(_ glance: IslandGlance) -> String {
-        switch glance.right {
-        case .bars: "Playing \(island.nowPlaying.track?.title ?? "")"
-        case .working: "Claude is working"
-        case .count(let count): count == 1 ? "Claude needs you" : "\(count) things need you"
-        case .minutes(let minutes): "\(island.meetings.soon?.title ?? "Your meeting") \(minutes == 0 ? "starts now" : "in \(minutes) minutes")"
+/// Something else that's going on, small and round.
+private struct ActivityBubble: View {
+    let island: Island
+    let activity: IslandActivity
+
+    var body: some View {
+        let light = island.light(of: activity.page), size = island.geometry.bubbleSize
+        picture(light)
+            .frame(width: size, height: size)
+            .background {
+                Circle().fill(.black)
+                    .shadow(color: light.first.opacity(island.settings.style != .black && island.settings.glowsWhenClosed ? 0.6 : 0), radius: 5, y: 1)
+            }
+            .contentShape(.circle)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(activity.label(on: island))
+            .accessibilityAddTraits(.isButton)
+            .help(activity.label(on: island))
+    }
+
+    @ViewBuilder private func picture(_ light: IslandLight) -> some View {
+        switch activity {
+        case .claude(let progress): ClaudeRing(progress: progress)
+        case .music: CoverArt(playing: island.nowPlaying, size: 20, radius: 10)
+        case .meeting(let minutes): Text(minutes == 0 ? "Now" : "\(minutes)m").font(.system(size: 10.5, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(light.first)
+        case .files: Image(systemName: "tray.full.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(light.first)
+        case .needsYou: Image(systemName: "hand.raised.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(light.first)
+        }
+    }
+}
+
+private extension IslandActivity {
+    /// For VoiceOver, and when you rest the pointer on it.
+    @MainActor func label(on island: Island) -> String {
+        switch self {
+        case .claude: "Claude is working"
+        case .needsYou(let count): count == 1 ? "Claude needs you" : "\(count) things need you"
+        case .music: "Playing \(island.nowPlaying.track?.title ?? "")"
+        case .meeting(let minutes): "\(island.meetings.soon?.title ?? "Your meeting") \(minutes == 0 ? "starts now" : "in \(minutes) minutes")"
         case .files(let count): count == 1 ? "1 file on the shelf" : "\(count) files on the shelf"
         }
+    }
+}
+
+/// Claude at work, where there's only room for one small thing.
+private struct ClaudeRing: View {
+    let progress: Double?
+
+    var body: some View {
+        ActivityRing(style: progress.map { .progress($0) } ?? .turning, color: IslandLight.claude.first, lineWidth: 2.2)
+            .frame(width: 19, height: 19)
+            .overlay { Image(systemName: "sparkle").font(.system(size: 8, weight: .bold)).foregroundStyle(IslandLight.claude.first) }
+            .allowsHitTesting(false)
     }
 }
 
@@ -467,11 +527,7 @@ private struct BarButton: View {
 
     @ViewBuilder private var picture: some View {
         switch activity {
-        case .working(let progress):
-            ActivityRing(style: progress.map { .progress($0) } ?? .turning, color: IslandLight.claude.first, lineWidth: 2.2)
-                .frame(width: 19, height: 19)
-                .overlay { Image(systemName: symbol).font(.system(size: 8, weight: .bold)).foregroundStyle(IslandLight.claude.first) }
-                .allowsHitTesting(false)
+        case .working(let progress): ClaudeRing(progress: progress)
         case .playing(let color): SoundBars(color: color).frame(width: 15, height: 12)
         case nil:
             Image(systemName: symbol)

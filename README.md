@@ -98,7 +98,7 @@ The bubbles, the rings and the opening are moved by macOS itself (Core Animation
 
 ### The island
 
-A small island sits around the camera at the top of your screen, over every app. **Point at it and it opens**; move away and it closes. While all is quiet you only see the camera. When something is going on it shows a little on each side of it: the cover and moving bars for music, a ring for Claude at work, an orange hand when something needs you, the minutes until your next meeting. When Claude finishes or needs you while you're in another app, or a meeting is about to start, it grows for a moment to say so.
+A small island sits around the camera at the top of your screen, over every app. **Point at it and it opens**; move away and it closes. While all is quiet you only see the camera. When something is going on it shows a little on each side of it: the cover and moving bars for music, a ring for Claude at work, an orange hand when something needs you, the minutes until your next meeting. When several things go on at once, what comes first stays beside the camera and each of the others gets a round bubble next to it, as on an iPhone: the video in the middle, say, and Claude's ring in a bubble. Point at a bubble to open that one. When Claude finishes or needs you while you're in another app, or a meeting is about to start, it grows for a moment to say so.
 
 Each page glows in its own light from below: music in its cover's colours, Claude warm, your calendar green, files violet, sound blue. The top stays black, so it's still one with the camera. While something's going on, a faint edge of that light shows around it when it's closed too. The menu bar's panel has the same look and glows in whatever light the island has right now.
 

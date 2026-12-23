@@ -17,6 +17,7 @@ struct IslandSettingsTests {
         settings.hiddenControls = [.keyboard]
         settings.opensOnHover = false
         settings.keepsClickedPage = false
+        settings.showsBubbles = false
         settings.style = .glass
         settings.save(to: scratch.defaults)
         #expect(IslandSettings.load(from: scratch.defaults) == settings)
@@ -60,6 +61,13 @@ struct IslandSettingsTests {
     }
 }
 
+extension IslandGlance {
+    /// Beside the camera, from what's going on.
+    static func of(claude: BubbleStatus, waiting: Int, isMusicPlaying: Bool, minutesToMeeting: Int? = nil, files: Int = 0, settings: IslandSettings) -> IslandGlance? {
+        IslandGlance(IslandActivity.going(claude: claude, waiting: waiting, isMusicPlaying: isMusicPlaying, minutesToMeeting: minutesToMeeting, files: files, settings: settings), hasBubbles: settings.showsBubbles)
+    }
+}
+
 @MainActor
 @Suite("Island: what it shows")
 struct IslandGlanceTests {
@@ -78,8 +86,27 @@ struct IslandGlanceTests {
         #expect(IslandGlance.of(claude: BubbleStatus(tone: .needsYou), waiting: 0, isMusicPlaying: false, settings: IslandSettings())?.right == .count(1))
     }
 
-    @Test func musicAndClaudeShareIt() {
-        #expect(IslandGlance.of(claude: working, waiting: 0, isMusicPlaying: true, settings: IslandSettings()) == IslandGlance(left: .cover, right: .working(0.5)))
+    @Test func everythingThatsGoingOnInItsOrder() {
+        let settings = IslandSettings(), asking = BubbleStatus(tone: .needsYou)
+        #expect(IslandActivity.going(claude: working, waiting: 0, isMusicPlaying: true, minutesToMeeting: 8, files: 2, settings: settings) == [.meeting(8), .music, .claude(0.5), .files(2)])
+        #expect(IslandActivity.going(claude: asking, waiting: 1, isMusicPlaying: true, settings: settings) == [.needsYou(1), .music])
+        #expect(IslandActivity.going(claude: .quiet, waiting: 0, isMusicPlaying: false, settings: settings).isEmpty)
+        // Each has a page of its own: that's how its bubble is told from the others, and what it opens.
+        for status in [working, asking] {
+            let pages = IslandActivity.going(claude: status, waiting: 1, isMusicPlaying: true, minutesToMeeting: 8, files: 2, settings: settings).map(\.page)
+            #expect(Set(pages).count == pages.count && pages.count - 1 <= IslandGeometry.mostBubbles)
+        }
+        var hidden = settings
+        hidden.hiddenPages = [.nowPlaying]
+        #expect(IslandActivity.going(claude: working, waiting: 0, isMusicPlaying: true, settings: hidden) == [.claude(0.5)])
+    }
+
+    @Test func musicAndClaudeShareItWithoutBubbles() {
+        #expect(IslandGlance.of(claude: working, waiting: 0, isMusicPlaying: true, settings: IslandSettings()) == IslandGlance(left: .cover, right: .bars), "Claude has a bubble")
+        var single = IslandSettings()
+        single.showsBubbles = false
+        #expect(IslandGlance.of(claude: working, waiting: 0, isMusicPlaying: true, settings: single) == IslandGlance(left: .cover, right: .working(0.5)))
+        #expect(IslandGlance.of(claude: .quiet, waiting: 0, isMusicPlaying: true, files: 2, settings: single) == IslandGlance(left: .cover, right: .bars))
         #expect(IslandGlance.of(claude: working, waiting: 0, isMusicPlaying: false, settings: IslandSettings()) == IslandGlance(left: .claude, right: .working(0.5)))
         #expect(IslandGlance.of(claude: .quiet, waiting: 0, isMusicPlaying: true, settings: IslandSettings()) == IslandGlance(left: .cover, right: .bars))
     }
@@ -130,6 +157,16 @@ struct IslandGeometryTests {
         #expect(mac.closedSize(isBusy: true) == CGSize(width: 255, height: 32))
         #expect(mac.hotArea(isBusy: false).contains(CGPoint(x: 735, y: 955.99)))
         #expect(!mac.hotArea(isBusy: false).contains(CGPoint(x: 600, y: 940)))
+    }
+
+    @Test func bubblesSitBesideItAndOpenIt() {
+        let island = mac.frame(of: mac.closedSize(isBusy: true)), first = mac.bubble(0), last = mac.bubble(IslandGeometry.mostBubbles - 1)
+        #expect(first.minX == island.maxX + IslandGeometry.bubbleGap && first.midY == island.midY && first.minY >= island.minY)
+        #expect(mac.bubble(1).minX - first.maxX == IslandGeometry.bubbleGap)
+        #expect(!mac.hotArea(isBusy: true).contains(CGPoint(x: first.midX, y: first.midY)), "without one, the menu bar keeps that place")
+        #expect(mac.hotArea(isBusy: true, bubbles: 1).contains(CGPoint(x: first.midX, y: first.midY)) && !mac.hotArea(isBusy: true, bubbles: 1).contains(CGPoint(x: last.midX, y: last.midY)))
+        // Opened from a bubble, it's under the pointer, or it would close again.
+        for size in IslandSettings.Size.allCases { #expect(last.maxX < mac.screen.midX + size.width / 2) }
     }
 
     @Test func everythingFitsItsWindow() {

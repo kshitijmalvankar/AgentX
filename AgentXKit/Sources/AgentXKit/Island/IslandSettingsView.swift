@@ -66,6 +66,9 @@ struct IslandSettingsView: View {
                         Divider()
                         Text("Never").tag(0)
                     }
+                    Toggle("Show several of these at once", isOn: $island.settings.showsBubbles)
+                    Text("What comes first is beside the camera, and each of the others gets a round bubble next to it. Point at a bubble to open it.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Grow for a moment when Claude finishes or needs you", isOn: $island.settings.speaksUp)
                     Toggle("Grow for a moment when a meeting is about to start", isOn: $island.settings.announcesMeetings)
                 }
