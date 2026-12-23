@@ -12,7 +12,7 @@ struct ControlsPage: View {
             if showsVolume || showsBrightness || showsKeyboard {
                 HStack(spacing: 12) {
                     if showsVolume, let volume = sound.volume {
-                        IslandSlider(label: "Volume", symbol: volumeSymbol(volume), value: sound.isMuted ? 0 : Double(volume),
+                        IslandSlider(label: "Volume", symbol: IslandLevel.speaker(sound.isMuted ? 0 : Double(volume)), value: sound.isMuted ? 0 : Double(volume),
                                      symbolAction: { sound.setMuted(!sound.isMuted) }) { sound.setVolume(Float($0)) }
                     }
                     if showsBrightness, let level = controls.brightness {
@@ -86,11 +86,6 @@ struct ControlsPage: View {
         }
         if let other = sound.otherMixer { Note(symbol: "exclamationmark.triangle.fill", text: "\(other) can change apps' sound too. Do it in only one of them, or sound can double.") }
         if let problem = sound.problem { Note(symbol: "exclamationmark.triangle.fill", text: problem) }
-    }
-
-    private func volumeSymbol(_ volume: Float) -> String {
-        if sound.isMuted || volume == 0 { return "speaker.slash.fill" }
-        return volume < 0.34 ? "speaker.wave.1.fill" : volume < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
     }
 }
 

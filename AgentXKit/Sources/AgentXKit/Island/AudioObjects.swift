@@ -29,10 +29,15 @@ enum AudioProperty {
         return value?.takeRetainedValue() as String?
     }
 
+    static func canSet(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> Bool {
+        var address = address(selector, scope), canSet: DarwinBoolean = false
+        return AudioObjectHasProperty(object, &address) && AudioObjectIsPropertySettable(object, &address, &canSet) == noErr && canSet.boolValue
+    }
+
     @discardableResult
     static func set<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, to value: T) -> Bool {
-        var address = address(selector, scope), value = value, canSet: DarwinBoolean = false
-        guard AudioObjectHasProperty(object, &address), AudioObjectIsPropertySettable(object, &address, &canSet) == noErr, canSet.boolValue else { return false }
+        guard canSet(object, selector, scope) else { return false }
+        var address = address(selector, scope), value = value
         return AudioObjectSetPropertyData(object, &address, 0, nil, UInt32(MemoryLayout<T>.size), &value) == noErr
     }
 }

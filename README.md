@@ -65,7 +65,7 @@ AgentX.app (SwiftUI)  ── JSON lines over stdin/stdout ──  agent-core (No
 |---|---|
 | `AgentXKit/Sources/AgentXKit/App` | Scenes (window, menu bar, settings), dashboard, `AppModel` |
 | `AgentXKit/Sources/AgentXKit/Home` | The home screen: where the bubbles are, what they say, and how one opens into its page |
-| `AgentXKit/Sources/AgentXKit/Island` | The island around the camera: its window, its pages, what's playing, meetings, the file shelf, brightness, and each app's sound |
+| `AgentXKit/Sources/AgentXKit/Island` | The island around the camera: its window, its pages, what's playing, meetings, the file shelf, brightness, the volume and brightness keys, and each app's sound |
 | `NowPlayingHelper` | A small library that reads what's playing. macOS only tells its own programs, so AgentX runs it inside one of them |
 | `AgentXKit/Sources/AgentXKit/Claude` | Chats section: Mac conversations and claude.ai (web view, chat-only) |
 | `AgentXKit/Sources/AgentXKit/ChatGPT` | Your ChatGPT account, finding and checking Codex, what's shared when you switch in a chat |
@@ -117,6 +117,8 @@ Claude counts wherever it works on this Mac: in AgentX, in the Claude app, in a 
 **The file shelf.** Drag files up to the camera and the island opens with two places to drop them. **Keep here** puts them on the shelf until you drag them out again, one at a time or all together. **Ask Claude** starts a new chat with them attached. The shelf only remembers where your files are, so they stay in their folder, and a file you take off the shelf isn't deleted. Dragging one to a folder on the same disk moves it, as in Finder; hold ⌥ to copy. Pictures from a web page, mail attachments and fresh screenshots have no lasting place of their own, so the shelf keeps a copy of those.
 
 **Your next meeting.** Press **Show My Calendar** once and macOS asks whether AgentX may read it. The countdown starts 10 minutes before (or 5, 15, 30, 60, or never). **Join** appears for links to Zoom, Google Meet, Teams, Webex, FaceTime, Slack huddles, Whereby, Jitsi, GoTo and Chime.
+
+**Volume and brightness keys.** Press them and the level shows beside the camera for a moment, in place of macOS's own bubble. Point at it for the sliders. The keys work as they always did: ⇧⌥ for small steps, ⌥ to open Settings. What AgentX can't change (a display with its own volume buttons, say) stays with macOS, and so do play, pause and all other keys. Catching these keys needs Accessibility. AgentX asks macOS only for special keys like these, so it never gets what you type. Without that permission, or with this switched off in Settings → Island, macOS shows its bubble as before.
 
 **Each app's sound.** The ring around an app is its volume. Drag up on it for louder, down for quieter, or click it to mute only that app. The small button on the ring chooses where it plays: Chrome on your Bluetooth headphones, say, while Safari stays on the speakers. Any output macOS lists works, wired headphones too, and AgentX remembers it for the next time. If that output isn't connected, the app plays wherever the Mac does. The first change makes macOS ask whether AgentX may record system audio, because taking an app's sound is how its volume can change. AgentX only passes the sound on, and keeps nothing. If AgentX quits, every app plays as it did before.
 
@@ -499,3 +501,4 @@ scripts/eval.sh chats              # how well Chats picks who answers and how st
 - [x] M16: in the island, answer Claude, keep files at hand, and join your next meeting
 - [x] M17: a new look for the island, with each page in its own light
 - [x] M18: a system monitor in the menu bar's panel, in the island's look
+- [x] M19: the volume and brightness keys show in the island, not in macOS's bubble

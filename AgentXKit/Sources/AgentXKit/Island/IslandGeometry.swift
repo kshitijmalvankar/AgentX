@@ -14,6 +14,8 @@ struct IslandGeometry: Equatable, Sendable {
     static let window = CGSize(width: 760, height: 640)
     /// Each side of the camera while something is going on.
     static let wing: CGFloat = 38
+    /// The same while the volume or the brightness changes.
+    static let levelWing: CGFloat = 104
 
     init(screen: CGRect, notch: CGSize, hasNotch: Bool) {
         self.screen = screen
@@ -42,8 +44,8 @@ struct IslandGeometry: Equatable, Sendable {
         CGRect(x: screen.midX - Self.window.width / 2, y: screen.maxY - Self.window.height, width: Self.window.width, height: Self.window.height)
     }
 
-    func closedSize(isBusy: Bool) -> CGSize {
-        CGSize(width: notch.width + (isBusy ? Self.wing * 2 : 0), height: notch.height)
+    func closedSize(isBusy: Bool, showsLevel: Bool = false) -> CGSize {
+        CGSize(width: notch.width + (showsLevel ? Self.levelWing * 2 : isBusy ? Self.wing * 2 : 0), height: notch.height)
     }
 
     /// Where a file you're dragging makes it open: a bit around the camera, so there's something to aim at.
@@ -61,10 +63,10 @@ struct IslandGeometry: Equatable, Sendable {
     }
 
     /// Where the pointer opens it. With nothing on a display without a camera, only its very top edge.
-    func hotArea(isBusy: Bool) -> CGRect {
-        if !hasNotch, !isBusy { return frame(of: CGSize(width: notch.width, height: 3)).insetBy(dx: 0, dy: -1) }
+    func hotArea(isBusy: Bool, showsLevel: Bool = false) -> CGRect {
+        if !hasNotch, !isBusy, !showsLevel { return frame(of: CGSize(width: notch.width, height: 3)).insetBy(dx: 0, dy: -1) }
         // The screen's own edge counts too: the pointer stops there.
-        let area = frame(of: closedSize(isBusy: isBusy))
+        let area = frame(of: closedSize(isBusy: isBusy, showsLevel: showsLevel))
         return CGRect(x: area.minX, y: area.minY, width: area.width, height: area.height + 1)
     }
 }

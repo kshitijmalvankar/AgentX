@@ -77,6 +77,10 @@ final class Island {
             settingsChanged()
         }
     }
+    /// The volume or brightness you're changing with its keys, for a moment. It's beside the camera whatever else is going on.
+    private(set) var level: IslandLevel?
+    /// It can't get those keys yet.
+    private(set) var needsAccessibility = false
     /// You're matching it to the camera in Settings: it shows its outline meanwhile.
     var isFitting = false
     /// How tall the open page turned out to be.
@@ -94,7 +98,9 @@ final class Island {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var noticeEnds: Task<Void, Never>?
+    @ObservationIgnored private var levelEnds: Task<Void, Never>?
     @ObservationIgnored private var isPointerInside = false
+    @ObservationIgnored private lazy var keys = LevelKeys { [weak self] in self?.pressed($0) }
 
     /// A file from somewhere else is being held over it.
     private(set) var isFileOver = false
@@ -130,8 +136,21 @@ final class Island {
         self.model = model
         settingsChanged()
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.place() }
+            MainActor.assumeIsolated {
+                self?.place()
+                self?.refreshKeys()
+            }
         })
+        // You allowed or stopped it in System Settings. macOS says so a moment before it's true.
+        observers.append(DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                for wait in [0.2, 1, 3] {
+                    try? await Task.sleep(for: .seconds(wait))
+                    self?.refreshKeys()
+                }
+            }
+        })
+        sound.outputChanged = { [weak self] in self?.refreshKeys() }
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.lookAtOthers() }
@@ -172,7 +191,8 @@ final class Island {
         let isOn = settings.isOn && !isSteppingAside
         if isOn { show() } else { hide() }
         if isOn, settings.shownPages.contains(.nowPlaying) { nowPlaying.start() } else { nowPlaying.stop() }
-        if isOn, settings.shownPages.contains(.controls) { sound.start() } else { sound.stop() }
+        if isOn, settings.shownPages.contains(.controls) { sound.start() } else if isOn, settings.showsLevels { sound.start(apps: false) } else { sound.stop() }
+        refreshKeys()
         meetings.lead = settings.meetingLead
         if isOn, settings.shownPages.contains(.calendar) { meetings.start() } else { meetings.stop() }
         if isOn, settings.shownPages.contains(.shelf) { shelf.load() }
@@ -184,9 +204,7 @@ final class Island {
         guard let model else { return }
         let panel = panel ?? makePanel(model)
         self.panel = panel
-        panel.collectionBehavior = settings.showsInFullScreen
-            ? [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-            : [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
+        chooseSpaces()
         place()
         panel.orderFrontRegardless()
         guard monitors.isEmpty else { return }
@@ -210,11 +228,22 @@ final class Island {
         monitors = []
         pending?.cancel()
         noticeEnds?.cancel()
+        levelEnds?.cancel()
+        level = nil
         stopListening()
         isFileOver = false
         phase = .closed
         panel?.orderOut(nil)
         panel = nil
+    }
+
+    private func chooseSpaces() {
+        guard let panel else { return }
+        // Also over a full-screen film while you turn it up: macOS's bubble would be there too.
+        let wanted: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, settings.showsInFullScreen || level != nil ? .fullScreenAuxiliary : .fullScreenNone]
+        guard panel.collectionBehavior != wanted else { return }
+        panel.collectionBehavior = wanted
+        if level != nil { panel.orderFrontRegardless() }
     }
 
     private func place() {
@@ -247,7 +276,7 @@ final class Island {
     /// The part of the screen it covers now.
     private var area: CGRect {
         switch phase {
-        case .closed: geometry.hotArea(isBusy: glance != nil)
+        case .closed: geometry.hotArea(isBusy: glance != nil, showsLevel: level != nil)
         case .notice: geometry.frame(of: IslandView.noticeSize(geometry)).insetBy(dx: 0, dy: -1)
         case .open: geometry.frame(of: CGSize(width: settings.size.width, height: openHeight)).insetBy(dx: -10, dy: -10)
         }
@@ -346,6 +375,7 @@ final class Island {
 
     private var whatsUp: IslandPage? {
         let shown = settings.shownPages
+        if level != nil, shown.contains(.controls) { return .controls }
         if shown.contains(.claude), model?.claudeStatus.tone == .needsYou { return .claude }
         if shown.contains(.calendar), settings.meetingLead > 0, meetings.soon != nil { return .calendar }
         // Something it finished while you were away, for a few minutes.
@@ -353,6 +383,43 @@ final class Island {
         if shown.contains(.nowPlaying), nowPlaying.track?.isPlaying == true { return .nowPlaying }
         if shown.contains(.claude), model?.claudeStatus.tone == .working { return .claude }
         return nil
+    }
+
+    // MARK: Volume and brightness keys
+
+    /// Takes the keys it can do something with, and leaves the rest to macOS: a display with its own volume buttons, say.
+    private func refreshKeys() {
+        guard panel != nil, settings.showsLevels, AXReader.isTrusted else {
+            keys.stop()
+            needsAccessibility = panel != nil && settings.showsLevels && !AXReader.isTrusted
+            return
+        }
+        controls.refresh()
+        var takes: Set<LevelKeys.Key> = []
+        if sound.volume != nil, sound.canSetVolume { takes.formUnion([.volumeUp, .volumeDown]) }
+        if sound.canMute { takes.insert(.mute) }
+        if controls.brightness != nil { takes.formUnion([.brightnessUp, .brightnessDown]) }
+        keys.takes = takes
+        needsAccessibility = !keys.start()
+    }
+
+    func show(_ level: IslandLevel) {
+        self.level = level
+        chooseSpaces()
+        levelEnds?.cancel()
+        levelEnds = Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            guard !Task.isCancelled else { return }
+            self.level = nil
+            try? await Task.sleep(for: .seconds(0.4))   // once it's gone
+            if !Task.isCancelled { chooseSpaces() }
+        }
+    }
+
+    /// Its slider is on the page you have open: that moves already.
+    var levelBesideCamera: IslandLevel? {
+        guard phase == .open, page == .controls, let level else { return level }
+        return settings.shows(level.kind == .volume ? .volume : .brightness) ? nil : level
     }
 
     // MARK: Files

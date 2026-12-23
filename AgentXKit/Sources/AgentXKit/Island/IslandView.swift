@@ -14,7 +14,7 @@ struct IslandView: View {
 
     private var size: CGSize {
         switch island.phase {
-        case .closed: geometry.closedSize(isBusy: island.glance != nil)
+        case .closed: geometry.closedSize(isBusy: island.glance != nil, showsLevel: island.level != nil)
         case .notice: Self.noticeSize(geometry)
         case .open: CGSize(width: island.settings.size.width, height: island.openHeight)
         }
@@ -22,7 +22,7 @@ struct IslandView: View {
 
     private var shape: IslandShape {
         switch island.phase {
-        case .closed: IslandShape(top: 5, bottom: island.glance == nil ? 10 : 13)
+        case .closed: IslandShape(top: 5, bottom: island.glance == nil && island.level == nil ? 10 : 13)
         case .notice: IslandShape(top: 8, bottom: 28)
         case .open: IslandShape(top: 12, bottom: 36)
         }
@@ -30,7 +30,7 @@ struct IslandView: View {
 
     /// With nothing to say, the camera is the island. What's left is just enough for macOS to give it
     /// clicks, which it doesn't for a window's empty parts.
-    private var isInvisible: Bool { island.phase == .closed && island.glance == nil && !island.isFitting }
+    private var isInvisible: Bool { island.phase == .closed && island.glance == nil && island.level == nil && !island.isFitting }
 
     private var motion: Animation {
         if reduceMotion { return .easeOut(duration: 0.15) }
@@ -41,7 +41,15 @@ struct IslandView: View {
         ZStack(alignment: .top) {
             background.opacity(isInvisible ? 0.01 : 1)
             // Cut to the outline as it grows and shrinks, also what's on its way out.
-            ZStack(alignment: .top) { content }
+            ZStack(alignment: .top) {
+                content
+                if let level = island.levelBesideCamera {
+                    LevelRow(level: level, geometry: geometry)
+                        .frame(height: geometry.notch.height)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
                 .frame(width: size.width, height: size.height, alignment: .top)
                 .clipShape(shape)
         }
@@ -49,6 +57,7 @@ struct IslandView: View {
         .animation(motion, value: island.phase)
         .animation(motion, value: isInvisible)
         .animation(motion, value: island.glance)
+        .animation(motion, value: island.level != nil)
         .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0), value: island.openHeight)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
@@ -92,6 +101,7 @@ struct IslandView: View {
         switch island.phase {
         case .closed:
             ClosedIsland(island: island)
+                .opacity(island.level == nil ? 1 : 0)
                 .frame(height: geometry.notch.height)
                 .contentShape(.rect)
                 .onTapGesture { island.open() }
@@ -309,6 +319,7 @@ private struct OpenIsland: View {
                     openSettings()
                 }
             }
+            .opacity(island.levelBesideCamera == nil ? 1 : 0)
             .padding(.horizontal, 14)
             .frame(height: max(30, island.geometry.notch.height))
 

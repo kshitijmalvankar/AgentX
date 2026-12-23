@@ -22,9 +22,9 @@ final class SystemControls {
         if keyboard != self.keyboard { self.keyboard = keyboard }
     }
 
-    func setBrightness(_ level: Double) {
-        // All the way down would leave you with a black screen.
-        let level = min(1, max(0.01, level))
+    /// Not all the way down with a slider: you'd be left with a black screen.
+    func setBrightness(_ level: Double, lowest: Double = 0.01) {
+        let level = min(1, max(lowest, level))
         screen?.set(level)
         brightness = level
     }

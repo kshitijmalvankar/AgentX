@@ -74,6 +74,8 @@ struct IslandSettings: Codable, Equatable, Sendable {
     var clearsAfterDragging = true
     /// How many files are on the shelf, while nothing else is going on.
     var showsFilesWhenClosed = true
+    /// The volume and brightness keys show their level in the island, not in macOS's own bubble.
+    var showsLevels = true
     /// Open on what's going on now; otherwise on the page you used last.
     var opensOnWhatsUp = true
 
@@ -112,6 +114,7 @@ struct IslandSettings: Codable, Equatable, Sendable {
         read(.announcesMeetings, \.announcesMeetings)
         read(.clearsAfterDragging, \.clearsAfterDragging)
         read(.showsFilesWhenClosed, \.showsFilesWhenClosed)
+        read(.showsLevels, \.showsLevels)
         // Every page once, whatever was saved.
         pages = pages.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         pages += IslandPage.allCases.filter { !pages.contains($0) }

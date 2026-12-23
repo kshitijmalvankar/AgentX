@@ -78,6 +78,10 @@ final class SoundMixer {
     @ObservationIgnored private var lastPlayed: [String: Date] = [:]
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private var isOn = false
+    /// Off while only the Mac's own volume is needed.
+    @ObservationIgnored private var hasApps = false
+    /// Another output, which may not have a volume to change.
+    @ObservationIgnored var outputChanged: () -> Void = {}
 
     private static let key = "appSound"
     private static let mixers = ["com.vorssaint.utils": "Vorssaint", "com.rogueamoeba.soundsource": "SoundSource", "com.bearisdriving.BGM.App": "Background Music"]
@@ -87,15 +91,17 @@ final class SoundMixer {
         choices = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Choice].self, from: $0) } ?? [:]
     }
 
-    func start() {
-        guard !isOn else { return }
-        isOn = true
+    /// `apps`: also each app's sound, not only the Mac's.
+    func start(apps: Bool = true) {
+        guard !isOn || hasApps != apps else { return }
+        stop()
+        (isOn, hasApps) = (true, apps)
         access = AudioAccess.status
         watches = [
             AudioWatch(AudioProperty.system, kAudioHardwarePropertyDevices) { [weak self] in self?.refreshOutputs(); self?.refreshSoon() },
             AudioWatch(AudioProperty.system, kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in self?.refreshOutputs(); self?.refreshSoon() },
-            AudioWatch(AudioProperty.system, kAudioHardwarePropertyProcessObjectList) { [weak self] in self?.refreshSoon() },
         ]
+        if apps { watches.append(AudioWatch(AudioProperty.system, kAudioHardwarePropertyProcessObjectList) { [weak self] in self?.refreshSoon() }) }
         refreshOutputs()
         refreshApps()
     }
@@ -112,11 +118,14 @@ final class SoundMixer {
 
     // MARK: The whole Mac
 
-    func setVolume(_ level: Float) {
+    var canSetVolume: Bool { output.map { AudioProperty.canSet($0.object, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput) } ?? false }
+    var canMute: Bool { output.map { AudioProperty.canSet($0.object, kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput) } ?? false }
+
+    func setVolume(_ level: Float, unmutes: Bool = true) {
         guard let output else { return }
         let level = min(1, max(0, level))
         if AudioProperty.set(output.object, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput, to: level) { volume = level }
-        if level > 0, isMuted { setMuted(false) }
+        if unmutes, level > 0, isMuted { setMuted(false) }
     }
 
     func setMuted(_ muted: Bool) {
@@ -138,6 +147,8 @@ final class SoundMixer {
                 [AudioWatch(output.object, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput) { [weak self] in self?.readVolume() },
                  AudioWatch(output.object, kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput) { [weak self] in self?.readVolume() }]
             } ?? []
+            readVolume()
+            return outputChanged()
         }
         readVolume()
     }
@@ -202,7 +213,7 @@ final class SoundMixer {
     }
 
     func refreshApps() {
-        guard isOn else { return }
+        guard isOn, hasApps else { return }
         let current = nowPlaying()
         let sources = AudioProperty.list(AudioProperty.system, kAudioHardwarePropertyProcessObjectList)
         for source in sources where sourceWatches[source] == nil {
@@ -242,7 +253,7 @@ final class SoundMixer {
 
     /// Take the sound of the apps you changed, and only of those.
     private func applyChoices() {
-        guard isOn else { return }
+        guard isOn, hasApps else { return }
         var wanted: Set<String> = []
         for app in apps {
             guard let choice = choices[app.id], !app.sources.isEmpty, access == .allowed, let output = output(for: app) else { continue }

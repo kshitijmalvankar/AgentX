@@ -66,6 +66,22 @@ struct IslandSettingsView: View {
                     Toggle("Grow for a moment when Claude finishes or needs you", isOn: $island.settings.speaksUp)
                     Toggle("Grow for a moment when a meeting is about to start", isOn: $island.settings.announcesMeetings)
                 }
+                Section("Volume and brightness keys") {
+                    Toggle("Show the level in the island", isOn: $island.settings.showsLevels)
+                    Text("It shows beside the camera while you press the keys, and macOS's own bubble stays away.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if island.needsAccessibility {
+                        LabeledContent {
+                            Button("Allow…") {
+                                AXReader.requestTrust()
+                                AXReader.openSettings()
+                            }
+                        } label: {
+                            Label("AgentX needs Accessibility to catch these keys. It never gets what you type.", systemImage: "exclamationmark.triangle")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                }
                 Section("Claude") {
                     Toggle("Answer Claude in the island", isOn: $island.settings.answersHere)
                     Text("What Claude finished and what it asks stays on its page until you answer or dismiss it. Type or speak your answer. Sessions in other apps are answered there.")

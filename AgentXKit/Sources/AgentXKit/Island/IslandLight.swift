@@ -16,6 +16,7 @@ struct IslandLight: Hashable {
     static let calendar = IslandLight(first: Color(red: 0.24, green: 0.82, blue: 0.76), second: Color(red: 0.36, green: 0.8, blue: 0.4))
     static let files = IslandLight(first: Color(red: 0.62, green: 0.55, blue: 1), second: Color(red: 0.88, green: 0.42, blue: 0.85))
     static let sound = IslandLight(first: Color(red: 0.3, green: 0.62, blue: 1), second: Color(red: 0.2, green: 0.8, blue: 0.78))
+    static let brightness = IslandLight(first: Color(red: 1, green: 0.83, blue: 0.36), second: Color(red: 1, green: 0.62, blue: 0.3))
     static let failed = IslandLight(first: Color(red: 1, green: 0.36, blue: 0.33), second: Color(red: 0.75, green: 0.2, blue: 0.4))
     /// Music without a cover.
     static let music = IslandLight(first: Color(red: 0.98, green: 0.42, blue: 0.5), second: Color(red: 0.55, green: 0.36, blue: 0.95))
@@ -27,7 +28,7 @@ extension Island {
     /// What it glows in now. nil: nothing's going on.
     var light: IslandLight? {
         switch phase {
-        case .closed: glance.map { light(of: $0) }
+        case .closed: level?.light ?? glance.map { light(of: $0) }
         case .notice(let notice): Self.light(of: notice.kind)
         case .open: light(of: page)
         }
