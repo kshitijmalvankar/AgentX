@@ -16,7 +16,7 @@ struct IslandSettingsTests {
         settings.hiddenPages = [.claude]
         settings.hiddenControls = [.keyboard]
         settings.opensOnHover = false
-        settings.keepsClickedPage = false
+        settings.stays = .never
         settings.showsBubbles = false
         settings.style = .glass
         settings.save(to: scratch.defaults)
@@ -30,7 +30,7 @@ struct IslandSettingsTests {
         let scratch = ScratchDefaults("agentx-island")
         defer { scratch.remove() }
         let settings = IslandSettings.load(from: scratch.defaults)
-        #expect(settings.isOn && settings.opensOnHover && settings.keepsClickedPage)
+        #expect(settings.isOn && settings.opensOnHover && settings.stays == .shelf)
         #expect(settings.shownPages == IslandPage.allCases)
     }
 
@@ -199,7 +199,7 @@ struct IslandGeometryTests {
 }
 
 @MainActor
-@Suite("Island: a page you keep open")
+@Suite("Island: a page you clicked")
 struct IslandKeptPageTests {
     private func island(_ change: (inout IslandSettings) -> Void = { _ in }) -> (Island, ScratchDefaults) {
         let scratch = ScratchDefaults("agentx-island")
@@ -209,8 +209,45 @@ struct IslandKeptPageTests {
         return (Island(defaults: scratch.defaults), scratch)
     }
 
-    @Test func aClickKeepsItAndAnotherClosesIt() {
+    @Test("Only the shelf waits for you: another page is in the way once you've left it")
+    func theShelfStays() {
         let (island, scratch) = island()
+        defer { scratch.remove() }
+        island.open(.claude)
+        island.pick(.shelf)
+        #expect(island.isKept && island.page == .shelf)
+        island.pick(.nowPlaying)
+        #expect(!island.isKept && island.page == .nowPlaying && island.phase == .open)
+        island.pick(.nowPlaying)
+        #expect(island.phase == .open)
+        island.pick(.shelf)
+        island.open(.claude)   // a click on the line under it
+        #expect(!island.isKept && island.page == .claude)
+        island.pick(.shelf)
+        island.pick(.shelf)
+        #expect(!island.isKept && island.phase == .closed)
+    }
+
+    @Test func pointingAgainGoesBackToIt() {
+        let (island, scratch) = island()
+        defer { scratch.remove() }
+        island.tell(FinishedWork(id: "a", title: "A", text: "1"))   // what it would open on otherwise
+        island.open()
+        #expect(island.page == .claude)
+        island.pick(.calendar)
+        island.close()
+        island.open(.claude)   // a bubble, or a file
+        island.close()
+        island.open()
+        #expect(island.page == .calendar)
+        island.close()
+        island.settings.hiddenPages = [.calendar]
+        island.open()
+        #expect(island.page == .claude)
+    }
+
+    @Test func anyPageStaysIfYouWant() {
+        let (island, scratch) = island { $0.stays = .every }
         defer { scratch.remove() }
         island.open(.claude)
         #expect(!island.isKept, "only pointing at it: it closes when you leave")
@@ -227,7 +264,7 @@ struct IslandKeptPageTests {
     }
 
     @Test func aFileBroughtToItGoesOnTheShelfAndItStays() {
-        let (island, scratch) = island()
+        let (island, scratch) = island { $0.stays = .every }
         defer { scratch.remove() }
         island.open(.claude)
         island.pick(.calendar)
@@ -236,7 +273,7 @@ struct IslandKeptPageTests {
     }
 
     @Test func notWhenTurnedOff() {
-        let (island, scratch) = island { $0.keepsClickedPage = false }
+        let (island, scratch) = island { $0.stays = .never }
         defer { scratch.remove() }
         island.open(.claude)
         island.pick(.shelf)

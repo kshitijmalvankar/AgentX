@@ -38,6 +38,8 @@ struct IslandSettings: Codable, Equatable, Sendable {
     }
     /// `builtIn`: the MacBook's own display, around its camera. `main`: the one with the menu bar.
     enum Display: String, Codable, CaseIterable, Sendable { case builtIn, main }
+    /// Which page stays open when you leave it, once you've clicked its button. `shelf`: for a while, so you can fetch a file.
+    enum Stays: String, Codable, CaseIterable, Sendable { case never, shelf, every }
     /// What's in Sound and Display.
     enum Control: String, Codable, CaseIterable, Sendable { case brightness, keyboard, volume, outputs, apps }
 
@@ -50,8 +52,7 @@ struct IslandSettings: Codable, Equatable, Sendable {
     var opensOnHover = true
     /// Seconds the pointer rests on it before it opens.
     var hoverDelay = 0.08
-    /// A page stays open once you click its button, until you click it again.
-    var keepsClickedPage = true
+    var stays = Stays.shelf
     var style = Style.glow
     /// A little of that light around it while it's closed.
     var glowsWhenClosed = true
@@ -85,6 +86,7 @@ struct IslandSettings: Codable, Equatable, Sendable {
 
     var shownPages: [IslandPage] { pages.filter { !hiddenPages.contains($0) } }
     func shows(_ control: Control) -> Bool { !hiddenControls.contains(control) }
+    func keeps(_ page: IslandPage) -> Bool { stays == .every || stays == .shelf && page == .shelf }
 
     init() {}
 
@@ -100,7 +102,7 @@ struct IslandSettings: Codable, Equatable, Sendable {
         read(.hiddenControls, \.hiddenControls)
         read(.opensOnHover, \.opensOnHover)
         read(.hoverDelay, \.hoverDelay)
-        read(.keepsClickedPage, \.keepsClickedPage)
+        read(.stays, \.stays)
         read(.style, \.style)
         read(.glowsWhenClosed, \.glowsWhenClosed)
         read(.size, \.size)

@@ -105,8 +105,12 @@ final class Island {
     var page = IslandPage.claude {
         didSet { if page != oldValue { defaults.set(page.rawValue, forKey: "islandPage") } }
     }
-    /// You clicked this page's button: it stays while you're busy elsewhere, until you click it again.
+    /// You clicked this page's button, and it's one that stays when you leave: the shelf for a while, or any page (Settings → Island).
     private(set) var isKept = false
+    /// Seconds the shelf waits while you fetch a file.
+    static let shelfWaits = 20.0
+    /// The page you clicked last. Point at the island again soon, and you're back on it.
+    @ObservationIgnored private var picked: (page: IslandPage, date: Date)?
     /// What there's to say meanwhile, under that page.
     private(set) var line: IslandNotice?
     var settings: IslandSettings {
@@ -237,7 +241,7 @@ final class Island {
         if isOn, settings.shownPages.contains(.shelf) { shelf.load() }
         if !settings.answersHere || !settings.shownPages.contains(.claude) { finished = [] }
         if !settings.shownPages.contains(page), let first = settings.shownPages.first { page = first }
-        if isKept, !settings.keepsClickedPage { close() }
+        if isKept, !settings.keeps(page) { close() }
     }
 
     private func show() {
@@ -384,11 +388,12 @@ final class Island {
     }
 
     private func closeSoon() {
-        after(0.22) {
+        if isKept, settings.stays == .every { return }
+        after(isKept ? Self.shelfWaits : 0.22) {
             // Not in the middle of dragging a slider. A file you carry elsewhere is another matter: it's in the way then.
             if NSEvent.pressedMouseButtons != 0, !self.isFileOver, !self.isDraggingOut { self.closeSoon(); return }
             // Not while you're answering either: that ends with a click somewhere else, or Esc.
-            if self.panel?.isKeyWindow == true || self.listeningFor != nil || self.isKept { return }
+            if self.panel?.isKeyWindow == true || self.listeningFor != nil { return }
             if !self.area.contains(NSEvent.mouseLocation) { self.close() }
         }
     }
@@ -407,18 +412,23 @@ final class Island {
         line = nil
         controls.refresh()
         if case .notice(let notice) = phase, wanted == nil, let about = page(for: notice) { page = about } else if let wanted { page = wanted } else if settings.opensOnWhatsUp, let now = whatsUp { page = now }
+        isKept = isKept && settings.keeps(page)
         phase = .open
         panel?.takesKeyboard = true
         isPointerInside = true   // so that moving away closes it, however it was opened
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
 
-    /// A click on a page's button: it stays open then. Another click on the same one closes it.
+    /// A click on a page's button. One that stays closes with another click.
     func pick(_ wanted: IslandPage) {
         guard phase == .open else { return }
         if isKept, page == wanted { close(); return }
         (page, line) = (wanted, nil)
-        isKept = settings.keepsClickedPage
+        picked = (wanted, .now)
+        isKept = settings.keeps(wanted)
+        // It counts from now: the pointer may have been elsewhere already, with VoiceOver for one.
+        pending?.cancel()
+        if !isPointerInside { closeSoon() }
     }
 
     func close() {
@@ -443,6 +453,7 @@ final class Island {
         let shown = settings.shownPages
         if level != nil, shown.contains(.controls) { return .controls }
         if shown.contains(.claude), model?.claudeStatus.tone == .needsYou { return .claude }
+        if let picked, picked.date.timeIntervalSinceNow > -120, shown.contains(picked.page) { return picked.page }
         if shown.contains(.calendar), settings.meetingLead > 0, meetings.soon != nil { return .calendar }
         // Something it finished while you were away, for a few minutes.
         if shown.contains(.claude), let last = finished.first, last.date.timeIntervalSinceNow > -300 { return .claude }

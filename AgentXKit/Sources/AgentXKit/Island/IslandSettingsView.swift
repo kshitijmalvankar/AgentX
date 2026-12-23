@@ -53,8 +53,12 @@ struct IslandSettingsView: View {
                             }
                         }
                     }
-                    Toggle("Keep a page open when you click its button", isOn: $island.settings.keepsClickedPage)
-                    Text("It stays while you work elsewhere, to bring files to the shelf for instance. Click the button again, or the arrow at the bottom, to close it.")
+                    Picker("When you move away, keep open", selection: $island.settings.stays) {
+                        Text("Nothing").tag(IslandSettings.Stays.never)
+                        Text("The file shelf, for a while").tag(IslandSettings.Stays.shelf)
+                        Text("Any page, until you close it").tag(IslandSettings.Stays.every)
+                    }
+                    Text("This is for a page whose button you clicked. The shelf waits \(Int(Island.shelfWaits)) seconds, so you can fetch a file. To close a page yourself, click its button again or the arrow at the bottom.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("While it's closed") {

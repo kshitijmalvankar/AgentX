@@ -59,7 +59,6 @@ struct IslandView: View {
             HStack(spacing: IslandGeometry.bubbleGap) {
                 ForEach(island.bubbles, id: \.page) { activity in
                     ActivityBubble(island: island, activity: activity)
-                        .onTapGesture { island.open(activity.page) }
                         .transition(reduceMotion ? .opacity : .offset(x: -geometry.bubbleSize - IslandGeometry.bubbleGap).combined(with: .scale(scale: 0.5)).combined(with: .opacity))
                 }
             }
@@ -194,17 +193,18 @@ private struct ActivityBubble: View {
 
     var body: some View {
         let light = island.light(of: activity.page), size = island.geometry.bubbleSize
-        picture(light)
-            .frame(width: size, height: size)
-            .background {
-                Circle().fill(.black)
-                    .shadow(color: light.first.opacity(island.settings.style != .black && island.settings.glowsWhenClosed ? 0.6 : 0), radius: 5, y: 1)
-            }
-            .contentShape(.circle)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(activity.label(on: island))
-            .accessibilityAddTraits(.isButton)
-            .help(activity.label(on: island))
+        Button { island.open(activity.page) } label: {
+            picture(light)
+                .frame(width: size, height: size)
+                .background {
+                    Circle().fill(.black)
+                        .shadow(color: light.first.opacity(island.settings.style != .black && island.settings.glowsWhenClosed ? 0.6 : 0), radius: 5, y: 1)
+                }
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(activity.label(on: island))
+        .help(activity.label(on: island))
     }
 
     @ViewBuilder private func picture(_ light: IslandLight) -> some View {
