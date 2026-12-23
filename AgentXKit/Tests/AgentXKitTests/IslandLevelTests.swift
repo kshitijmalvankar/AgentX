@@ -43,18 +43,21 @@ struct IslandLevelTests {
     }
 
     /// A second catcher that nobody answers would keep play, pause and all the others from macOS.
-    @Test(.enabled(if: AXIsProcessTrusted(), "needs Accessibility")) func catchesThemOnlyOnce() throws {
-        func catchers() -> Int {
+    @Test(.enabled(if: AXIsProcessTrusted(), "needs Accessibility")) func catchesThemOnlyOnce() async throws {
+        func catchers(on: Bool? = nil) -> Int {
             var count: UInt32 = 0
             CGGetEventTapList(0, nil, &count)
             var all = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(count))
             CGGetEventTapList(count, &all, &count)
-            return all.prefix(Int(count)).count { $0.tappingProcess == getpid() }
+            return all.prefix(Int(count)).count { $0.tappingProcess == getpid() && (on == nil || $0.enabled == on) }
         }
         let keys = LevelKeys { _ in }
         #expect(keys.start() && keys.start() && keys.isOn && catchers() == 1)
         keys.stop()
-        #expect(!keys.isOn && catchers() == 0)
+        #expect(!keys.isOn && catchers(on: true) == 0)
+        // macOS takes it off its list a moment later.
+        for _ in 0..<100 where catchers() > 0 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(catchers() == 0)
     }
 
     @Test func movesInMacOSsSteps() {
